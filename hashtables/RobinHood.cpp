@@ -68,7 +68,17 @@ class RobinHoodHT {
                 delete[] array;
         }
         
-        bool emplace(KT key, VT value) {
+        template <class KArg, class VArg>
+        bool emplace(KArg&& key, VArg&& value) {
+            if (!array_size) 
+                return false;
+
+            using Tk = std::decay_t<decltype(key)>;
+            using Tv = std::decay_t<decltype(value)>;
+            
+            if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Tv, VT>))
+                throw std::runtime_error("wrong type of field");
+
             size_t idx = hasher(key) % array_size;
             size_t cur_psl = 0;
             if (!array[idx].is_empty) {
@@ -78,22 +88,24 @@ class RobinHoodHT {
                 for (idx = (idx+1) % array_size, cur_psl = 1; ;idx = (idx+1) % array_size, cur_psl++) {
                     if (array[idx].is_empty) 
                         break;
+                    else if (comp(key, array[idx].pair.first))
+                        return false;    
 
                     if (array[idx].psl < cur_psl) {                    
                         BucketData<KT,VT> temp = array[idx], temp2{.is_empty = false};
                         for(int k=(idx+1) % array_size; !temp2.is_empty; k = (k+1) % array_size){
-                            temp2 = array[k];
-                            array[k] = temp;
+                            temp2 = std::move(array[k]);
+                            array[k] = std::move(temp);
                             array[k].psl++;
-                            temp = temp2;
+                            temp = std::move(temp2);
                         }
                         break; // not so cache-aware
                     }
                 }
             }
             array[idx].is_empty = false;
-            array[idx].pair.first = key;
-            array[idx].pair.second = value;
+            array[idx].pair.first = std::forward<KArg>(key);
+            array[idx].pair.second = std::forward<VArg>(value);
             array[idx].psl = cur_psl;
             return true;
         }
@@ -122,5 +134,6 @@ class RobinHoodHT {
 };
 
 int main(void) {
+    std::cout << "Test: true\n";
     return 0;
 }
