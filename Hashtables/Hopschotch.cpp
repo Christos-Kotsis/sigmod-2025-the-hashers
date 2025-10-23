@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <iostream>
 #include <cstdint>
+#include <cstdio>
+#include <cinttypes>
+#include <cstdint>
 // #include "my_pair.h"
 
 namespace Hopschotch {
@@ -43,7 +46,7 @@ template <  typename KT,
         >
 struct BucketData {
     MyPair<KT, VT> pair;
-    bool occupied;
+    bool occupied = false;
     uint64_t bitmap = 0;
 
     BucketData() = default;
@@ -79,8 +82,8 @@ class HopschotchHT {
         Compare comp_func;
         BucketData<KT, VT>* array; 
         size_t array_size;
-        uint64_t mask_full = 0xffffffffffffffff;
-        uint64_t mask = 0x8000000000000000;
+        uint64_t mask_full_set = 0xffffffffffffffff;
+        uint64_t mask_msb_set = mask_full_set << 63;
 
         size_t nextPowerOfTwo(size_t num) {
             size_t power = 1;
@@ -89,12 +92,13 @@ class HopschotchHT {
             return power;
         }
 
+        // distance from v to u 
         int dist(size_t u, size_t v) {
-            return (u >= v) ? u - v : array_size - v + u;
+            return (u >= v) ? u - v : array_size + u - v;
         }  
 
         size_t find_furthest_neighbor(size_t idx) {
-            return (idx - (H - 1) >= 0) ? idx - (H - 1) :  array_size - (H - 1) + idx;   
+            return (idx - (H - 1) >= 0) ? idx - (H - 1) :  array_size + idx - (H - 1);   
         }  
 
         void rehash() {
@@ -163,7 +167,7 @@ class HopschotchHT {
                 throw std::runtime_error("wrong type of field");
 
             size_t idx = hash_func(key) % array_size;
-            while (array[idx].bitmap == mask_full) {
+            while (array[idx].bitmap == mask_full_set) {
                 rehash();
                 idx = hash_func(key) % array_size; 
             }
@@ -174,33 +178,41 @@ class HopschotchHT {
             int distance;
             while ((distance = dist(k, idx)) > H-1) {
                 size_t j = find_furthest_neighbor(k);
+                bool found = false;
                 
-                for (int i = 0; i < H-1; i++, j = (j+1) % array_size) {    
+                for (int i = 0; i < H; i++, j = (j+1) % array_size) {
                     if (array[j].bitmap == 0) 
                         continue;
-                    
+
                     int m;
-                    for (m = 0; array[j].bitmap & (mask >> m) == 0; m++);                    
+                    for (m = 0; ((array[j].bitmap & (mask_msb_set >> m)) == 0); m++);                    
                     size_t real_m = (j + m) % array_size;
+
+                    if (dist(real_m, idx) >= distance) 
+                        continue;
+
+                    array[k].pair.first = std::move(array[real_m].pair.first);
+                    array[k].pair.second = std::move(array[real_m].pair.second);
+                    array[k].occupied = true;
+                    array[real_m].occupied = false;
                     
-                    std::swap(array[real_m].pair.first, array[k].pair.first);
-                    std::swap(array[real_m].pair.second, array[k].pair.second);
-                    std::swap(array[real_m].occupied, array[k].occupied);
-                    
-                    // sthn thesi m bazoume 0
-                    // sthn thesi tou k mpainei 1
-                    array[j].bitmap &= (mask_full ^ (mask >> m));
-                    array[j].bitmap |= (mask >> dist(k, j));
+                    array[j].bitmap &= (mask_full_set ^ (mask_msb_set >> m));
+                    array[j].bitmap |= (mask_msb_set  >> dist(k, j));
                     
                     k = real_m;
+                    found = true;
                     break;
                 }
 
+                if (!found) {
+                    rehash();
+                    return emplace(std::forward<K>(key), std::forward<V>(value));
+                }
             }
-
-            array[idx].bitmap |= (mask >> distance);
+            
+            array[idx].bitmap |= (mask_msb_set  >> distance);
             array[k].pair.first = std::forward<K>(key);
-            array[k].pair.value = std::forward<V>(value);
+            array[k].pair.second = std::forward<V>(value);
             array[k].occupied = true;
             return true;
         }
@@ -209,11 +221,11 @@ class HopschotchHT {
             if (array_size == 0)
                 return end();
             
-            size_t idx = hash_func(key_val);
+            size_t idx = hash_func(key_val) % array_size;
             uint64_t bmap = array[idx].bitmap;
 
             for (int i = 0; i < H; i++, bmap <<= 1) 
-                if ((bmap & mask) && comp_func(array[(idx+i) % array_size].pair.first, key_val)) 
+                if ((bmap & mask_msb_set) && comp_func(array[(idx+i) % array_size].pair.first, key_val))  
                     return Iterator(&array[(idx+i) % array_size].pair);
 
             return end();
