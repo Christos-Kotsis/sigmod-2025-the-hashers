@@ -1,48 +1,87 @@
-#include <vector> /* vector */
-#include <utility> /* pair */
-#include <optional> /* optional */
-#include <cstddef> /* size_t = unsigned long */
-#include <iostream> /* cout , endl */
+// #pragma once
 
-template <class KT, class VT>
-struct BucketData {
-    std::pair<KT, VT> pair;
-    size_t psl = 0;
-    bool is_empty = true;
-};
+#include <vector>
+#include <utility>
+#include <optional> 
+#include <cstddef>
+#include <iostream>
+#include <chrono>
+#include <iostream>
+// #include "my_pair.h"
 
-template<class RobinHoodHT>
-class RobinHoodHTIterator {
-    public: 
-        using ItType = typename RobinHoodHT::ItType;
-        using PointerType = ItType*;
-        using ReferenceType = ItType&;
+namespace RobinHood {
 
-        RobinHoodHTIterator(PointerType ptr) : MyPtr(ptr) {}
+template <  typename KT, 
+            typename VT
+        >
+struct MyPair {
+    KT first;
+    VT second;
+
+    MyPair() = default;
+
+    MyPair(const MyPair& other) = delete;
     
-        bool operator==(const RobinHoodHTIterator& other) const {
-            return MyPtr == other.MyPtr;
-        }
- 
-        bool operator!=(const RobinHoodHTIterator& other) const {
-            return MyPtr != other.MyPtr;
-        }
+    MyPair& operator=(const MyPair& other) = delete;
+    
+    MyPair(MyPair&& other) noexcept
+    : first(std::move(other.first))
+    , second(std::move(other.second)) {}
 
-        PointerType operator->() {
-            return MyPtr;
+    MyPair& operator=(MyPair&& other) noexcept {
+        if (this != &other) {
+            first = std::move(other.first);
+            second = std::move(other.second);
         }
-
-    private:
-        PointerType MyPtr;
+        return *this;
+    };
 };
 
-template <class KT, class VT, class Hash=std::hash<KT>, class Compare=std::equal_to<KT>>
+template <  typename KT, 
+            typename VT
+        >
+struct BucketData {
+    MyPair<KT, VT> pair;
+    size_t psl = 0;
+    bool occupied = false;
+
+    BucketData() = default;
+    
+    BucketData(const BucketData& other) = delete;
+    
+    BucketData& operator=(const BucketData& other) = delete;
+    
+    BucketData(BucketData&& other) noexcept
+    : pair(std::move(other.pair)) 
+    , psl(other.psl) 
+    , occupied(other.occupied) {
+        other.psl = 0;
+        other.occupied = false;
+    } 
+    
+    BucketData& operator=(BucketData&& other) noexcept {
+        if (this != &other) {
+            pair = std::move(other.pair); 
+            psl = other.psl; 
+            occupied = other.occupied;
+            other.psl = 0;
+            other.occupied = false;
+        }
+        return *this;
+    }
+};
+
+template <  typename KT, 
+            typename VT, 
+            typename Hash=std::hash<KT>, 
+            typename Compare=std::equal_to<KT>
+        >
 class RobinHoodHT {
     private:
-        Hash hasher;
-        Compare comp;
-        BucketData<KT, VT>* array = NULL;
-        size_t array_size = 0;
+        Hash hash_func;
+        Compare comp_func;
+        BucketData<KT, VT>* array; 
+        size_t array_size;
 
         size_t nextPowerOfTwo(size_t num) {
             size_t power = 1;
@@ -50,63 +89,82 @@ class RobinHoodHT {
                 power <<= 1;
             return power;
         }
-        
+
     public:
-        using ItType = std::pair<KT, VT>;
-        using Iterator = RobinHoodHTIterator<RobinHoodHT<KT, VT, Hash, Compare>>;
-    
-        RobinHoodHT(size_t capacity): array_size(nextPowerOfTwo(capacity)) {
+        using MutableValueType = MyPair<KT, VT>;
+        using ValueType = MyPair<const KT, VT>;
+        class Iterator { // only the necessary behavior
+            public: 
+                using MutableValueType = RobinHoodHT::MutableValueType;
+                using MutablePointerType = MutableValueType*;
+                using ValueType = RobinHoodHT::ValueType;
+                using PointerType = ValueType*;
+
+                Iterator(MutablePointerType ptr) 
+                : MyPtr(reinterpret_cast<PointerType>(ptr)) {}
+            
+                bool operator==(const Iterator& other) const {
+                    return MyPtr == other.MyPtr;
+                }
+        
+                bool operator!=(const Iterator& other) const {
+                    return MyPtr != other.MyPtr;
+                }
+
+                PointerType operator->() {
+                    return MyPtr;
+                }
+
+            private:
+                PointerType MyPtr;
+        }; 
+
+        RobinHoodHT(size_t capacity) {
+            array_size = nextPowerOfTwo(2*capacity);
             array = new BucketData<KT, VT>[array_size];
-            if (!array) {
-                std::cerr << "Error allocating memory" << std::endl;
-                exit(EXIT_FAILURE);
-            }
         }
 
         ~RobinHoodHT() {
             if (array_size)
                 delete[] array;
         }
-        
-        template <class KArg, class VArg>
-        bool emplace(KArg&& key, VArg&& value) {
-            if (!array_size) 
+
+        template <typename K, typename V> 
+        bool emplace(K&& key, V&& value) {
+            if(array_size == 0) 
                 return false;
 
             using Tk = std::decay_t<decltype(key)>;
-            using Tv = std::decay_t<decltype(value)>;
-            
-            if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Tv, VT>))
+            using Vt = std::decay_t<decltype(value)>;
+            if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
 
-            size_t idx = hasher(key) % array_size;
-            size_t cur_psl = 0;
-            if (!array[idx].is_empty) {
-                if (comp(key, array[idx].pair.first)) // no duplicates allowed
-                    return false;
-                
-                for (idx = (idx+1) % array_size, cur_psl = 1; ;idx = (idx+1) % array_size, cur_psl++) {
-                    if (array[idx].is_empty) 
-                        break;
-                    else if (comp(key, array[idx].pair.first))
-                        return false;    
+            size_t idx = hash_func(key) & (array_size-1);
+            size_t psl = 0;
 
-                    if (array[idx].psl < cur_psl) {                    
-                        BucketData<KT,VT> temp = array[idx], temp2{.is_empty = false};
-                        for(int k=(idx+1) % array_size; !temp2.is_empty; k = (k+1) % array_size){
-                            temp2 = std::move(array[k]);
-                            array[k] = std::move(temp);
-                            array[k].psl++;
-                            temp = std::move(temp2);
-                        }
-                        break; // not so cache-aware
-                    }
+            KT key_to_insert = std::forward<K>(key);
+            VT value_to_insert = std::forward<V>(value);
+            bool swap_done = false;
+
+            while (array[idx].occupied) {
+                if (!swap_done && array[idx].psl == psl && comp_func(array[idx].pair.first, key_to_insert))
+                    return false;
+
+                if (array[idx].psl < psl) {
+                    swap_done = true;
+                    std::swap(array[idx].pair.first, key_to_insert);
+                    std::swap(array[idx].pair.second, value_to_insert);
+                    std::swap(array[idx].psl, psl);
                 }
+                idx = (idx+1) & (array_size-1);
+                psl++;
             }
-            array[idx].is_empty = false;
-            array[idx].pair.first = std::forward<KArg>(key);
-            array[idx].pair.second = std::forward<VArg>(value);
-            array[idx].psl = cur_psl;
+
+            array[idx].occupied = true;
+            array[idx].psl = psl;
+            array[idx].pair.first = std::move(key_to_insert);
+            array[idx].pair.second = std::move(value_to_insert);
+
             return true;
         }
 
@@ -114,26 +172,23 @@ class RobinHoodHT {
             if (array_size == 0)
                 return end();
 
-            size_t idx = hasher(key_val) % array_size;            
-            for (size_t i = idx, cur_psl = 0; ;i = (i+1) % array_size, cur_psl++) {
-                if (array[i].is_empty || array[i].psl < cur_psl)
+            size_t idx = hash_func(key_val) & (array_size-1);            
+            for (size_t i = idx, cur_psl = 0; ;i = (i+1) & (array_size-1), cur_psl++) {
+                if (!array[i].occupied || array[i].psl < cur_psl)
                     return end();
 
-                if (comp(array[i].pair.first, key_val)) 
+                if (array[i].psl == cur_psl && comp_func(array[i].pair.first, key_val))
                     return Iterator(&array[i].pair);
             }
         }
 
         Iterator begin() {
-            return (!array_size) ? end() : Iterator(&array[0].pair);
+            return (array_size == 0) ? end() : Iterator(&array[0].pair);
         }
 
         Iterator end() {
-            return Iterator(&array[array_size].pair);
+            return Iterator(nullptr);
         }
 };
 
-int main(void) {
-    std::cout << "Test: true\n";
-    return 0;
 }
