@@ -89,6 +89,7 @@ endif()
 # Targets
 add_executable(run ${SIGMODPC_SRC} tests/read_sql.cpp)
 add_executable(unit_tests ${SIGMODPC_SRC} tests/unit_tests.cpp)
+add_executable(unit_tests_RH ${SIGMODPC_SRC} tests/unit_tests_RH.cpp)
 add_executable(build_database tests/build_database.cpp)
 
 # For all executables
@@ -96,27 +97,34 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(run PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(build_database PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(unit_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(unit_tests_RH PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    add_executable(build_cache ${SIGMODPC_SRC} tests/read_sql.cpp)
-    add_executable(fast ${SIGMODPC_SRC} tests/read_sql.cpp)
+    add_executable(fast_base ${SIGMODPC_SRC} tests/read_sql.cpp)
+    target_link_libraries(fast_base PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser)
+    target_include_directories(fast_base PRIVATE include)
 
-    target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
-    target_compile_definitions(build_cache PRIVATE TEAMOPT_USE_DUCKDB TEAMOPT_BUILD_CACHE)
-    target_link_libraries(fast PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser)
-    target_include_directories(build_cache PRIVATE include)
-    target_include_directories(fast PRIVATE include)
+    foreach(VARIANT RH CK HS)
+        set(TARGET_NAME fast_${VARIANT})
+        add_executable(${TARGET_NAME} ${SIGMODPC_SRC} tests/read_sql.cpp)
+        target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser)
+        target_include_directories(${TARGET_NAME} PRIVATE include)
+        target_compile_definitions(${TARGET_NAME} PRIVATE ${VARIANT})
+    endforeach()
 endif()
+
 
 target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
 target_compile_definitions(run PRIVATE TEAMOPT_USE_DUCKDB)
 target_link_libraries(build_database PRIVATE fmt duckdb)
 target_link_libraries(unit_tests PRIVATE re2 range-v3 fmt Catch2::Catch2WithMain)
+target_link_libraries(unit_tests_RH PRIVATE re2 range-v3 fmt Catch2::Catch2WithMain)
 
 target_include_directories(run PRIVATE include)
 target_include_directories(build_database PRIVATE include)
 target_include_directories(unit_tests PRIVATE include)
+target_include_directories(unit_tests_RH PRIVATE include)
 
 
 

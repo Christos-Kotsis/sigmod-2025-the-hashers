@@ -2,6 +2,11 @@
 #include <plan.h>
 #include <table.h>
 
+#include "robin_hood.h"
+#include "cuckoo.h"
+#include "hopschotch.h"
+
+
 namespace Contest {
 
 using ExecuteResult = std::vector<std::vector<Data>>;
@@ -18,8 +23,17 @@ struct JoinAlgorithm {
 
     template <class T>
     auto run() {
+        #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
+            std::unordered_map<T, std::vector<size_t>> hash_table;
+        #elif defined(RH)
+            RobinHood::RobinHoodHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+        #elif defined(CK)
+            Cuckoo::CuckooHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+        #elif defined(HS)
+            Hopschotch::HopschotchHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+        #endif
+
         namespace views = ranges::views;
-        std::unordered_map<T, std::vector<size_t>> hash_table;
         if (build_left) {
             for (auto&& [idx, record]: left | views::enumerate) {
                 std::visit(
