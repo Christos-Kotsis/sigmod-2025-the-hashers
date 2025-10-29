@@ -1,45 +1,14 @@
-// #pragma once
+#pragma once
 
 #include <set>
-#include <vector>
 #include <utility>
-#include <optional> 
 #include <cstddef>
-#include <iostream>
-#include <bit>
-// #include "my_pair.h"
+
+#include "my_pair.h"
 
 namespace Cuckoo {
 
-template <  typename KT, 
-            typename VT
-        >
-struct MyPair {
-    KT first;
-    VT second;
-
-    MyPair() = default;
-
-    MyPair(const MyPair& other) = delete;
-    
-    MyPair& operator=(const MyPair& other) = delete;
-    
-    MyPair(MyPair&& other) noexcept
-    : first(std::move(other.first))
-    , second(std::move(other.second)) {}
-
-    MyPair& operator=(MyPair&& other) noexcept {
-        if (this != &other) {
-            first = std::move(other.first);
-            second = std::move(other.second);
-        }
-        return *this;
-    };
-};
-
-template <  typename KT, 
-            typename VT
-        >
+template <typename KT, typename VT>
 struct BucketData {
     MyPair<KT, VT> pair;
     bool occupied = false;
@@ -67,12 +36,7 @@ struct BucketData {
 };
 
 
-template <  class KT, 
-            class VT, 
-            class Hash1=std::hash<KT>, 
-            class Hash2=std::hash<KT>, 
-            class Compare=std::equal_to<KT>
-        >
+template <class KT, class VT, class Hash1=std::hash<KT>, class Hash2=std::hash<KT>, class Compare=std::equal_to<KT>>
 class CuckooHT {
     private:
         Compare comp_func;
@@ -103,6 +67,7 @@ class CuckooHT {
 
             array_size <<= 1;
             allocate_arrays();
+            total_occupied = 0;
 
             for(int i = 0; i < old_array_size; i++) 
                 if(old_array1[i].occupied)
@@ -117,7 +82,7 @@ class CuckooHT {
     public:
         using MutableValueType = MyPair<KT, VT>;
         using ValueType = MyPair<const KT, VT>;
-        class Iterator { // only the necessary behavior
+        class Iterator {
             public: 
                 using MutableValueType = CuckooHT::MutableValueType;
                 using MutablePointerType = MutableValueType*;
@@ -145,19 +110,20 @@ class CuckooHT {
 
         CuckooHT(size_t capacity) {
             array_size = nextPowerOfTwo(capacity);
+            if (array_size == 0)
+                array_size = 16;
+            total_occupied = 0;
             allocate_arrays();
         }
 
         ~CuckooHT() {
-            if (array_size) {
-                delete[] array1;
-                delete[] array2;
-            }
+            delete[] array1;
+            delete[] array2;
         }
         
         template <typename K, typename V> 
         bool emplace(K&& key, V&& value) {
-            if (array_size == 0 || find(key) != end())
+            if (find(key) != end())
                 return false;
         
             using Tk = std::decay_t<decltype(key)>;
@@ -177,6 +143,9 @@ class CuckooHT {
                     cur_array[idx].occupied = true;
                     cur_array[idx].pair.first = std::move(key_to_insert);
                     cur_array[idx].pair.second = std::move(value_to_insert);
+
+                    total_occupied++;
+
                     set.clear();
                     return true;
                 } 
@@ -198,7 +167,7 @@ class CuckooHT {
         }    
 
         Iterator find(const KT& key_val) {
-            if (array_size == 0)
+            if (total_occupied == 0)
                 return end();
 
             size_t idx = hash_func1(key_val) & (array_size-1);
@@ -212,12 +181,17 @@ class CuckooHT {
             return end();
         }
 
-        Iterator begin() {
-            return (array_size == 0) ? end() : Iterator(&array1[0].pair);
-        }
-
         Iterator end() {
             return Iterator(nullptr);
+        }
+
+        // test functions
+        size_t get_total_occupied(){
+            return total_occupied;
+        }
+
+        size_t get_array_size(){
+            return array_size;
         }
 };
 
