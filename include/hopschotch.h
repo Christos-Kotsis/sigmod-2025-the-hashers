@@ -1,53 +1,21 @@
-// #pragma once
+#pragma once
 
-#include <vector>
 #include <utility>
-#include <optional> 
 #include <cstddef>
-#include <iostream>
-#include <cstdint>
-#include <cstdio>
 #include <cinttypes>
 #include <cstdint>
-// #include "my_pair.h"
+
+#include "my_pair.h"
 
 namespace Hopschotch {
 
-const int H = 64;
+const int H = 8;
 
-template <  typename KT, 
-            typename VT
-        >
-struct MyPair {
-    KT first;
-    VT second;
-
-    MyPair() = default;
-
-    MyPair(const MyPair& other) = delete;
-    
-    MyPair& operator=(const MyPair& other) = delete;
-    
-    MyPair(MyPair&& other) noexcept
-    : first(std::move(other.first))
-    , second(std::move(other.second)) {}
-
-    MyPair& operator=(MyPair&& other) noexcept {
-        if (this != &other) {
-            first = std::move(other.first);
-            second = std::move(other.second);
-        }
-        return *this;
-    };
-};
-
-template <  typename KT, 
-            typename VT
-        >
+template <typename KT, typename VT>
 struct BucketData {
     MyPair<KT, VT> pair;
     bool occupied = false;
-    uint64_t bitmap = 0;
+    uint8_t bitmap = 0;
 
     BucketData() = default;
     
@@ -71,19 +39,16 @@ struct BucketData {
     }
 };
 
-template <  typename KT, 
-            typename VT, 
-            typename Hash=std::hash<KT>, 
-            typename Compare=std::equal_to<KT>
-        >
+template <typename KT, typename VT, typename Hash=std::hash<KT>, typename Compare=std::equal_to<KT>>
 class HopschotchHT {
     private:
         Hash hash_func;
         Compare comp_func;
         BucketData<KT, VT>* array; 
         size_t array_size;
-        uint64_t mask_full_set = 0xffffffffffffffff;
-        uint64_t mask_msb_set = mask_full_set << 63;
+        size_t total_occupied; 
+        uint8_t mask_full_set = 0xff;
+        uint8_t mask_msb_set = mask_full_set << 7;
 
         size_t nextPowerOfTwo(size_t num) {
             size_t power = 1;
@@ -98,14 +63,14 @@ class HopschotchHT {
         }  
 
         size_t find_furthest_neighbor(size_t idx) {
-            return (idx - (H - 1) >= 0) ? idx - (H - 1) :  array_size + idx - (H - 1);   
+            return (idx >= H - 1) ? idx - (H - 1) :  array_size + idx - (H - 1);   
         }  
 
         void rehash() {
             BucketData<KT, VT>* old_array = array;
             size_t old_array_size = array_size;
 
-            array_size *= 2;
+            array_size <<= 1;
             array = new BucketData<KT, VT>[array_size];
             
             for (size_t i = 0; i < old_array_size; i++) 
@@ -148,12 +113,12 @@ class HopschotchHT {
             array_size = nextPowerOfTwo(2*capacity);
             if (array_size < H)
                 array_size = H; 
+            total_occupied = 0;
             array = new BucketData<KT, VT>[array_size];
         }
 
         ~HopschotchHT() {
-            if (array_size)
-                delete[] array;
+            delete[] array;
         }
 
         template <typename K, typename V> 
@@ -165,39 +130,47 @@ class HopschotchHT {
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
+            
+            size_t tmp = array_size - 1;
+            size_t idx = hash_func(key) & tmp;
+            size_t bmap = array[idx].bitmap;
 
-            size_t idx = hash_func(key) % array_size;
-            while (array[idx].bitmap == mask_full_set) {
+            size_t real_i;
+            for (int i = 0; i < H; i++) {
+                real_i = (idx+i) & tmp;
+                if ((bmap & (mask_msb_set >> i)) && comp_func(array[real_i].pair.first, key))  
+                    return false;
+            }
+
+            while (bmap == mask_full_set) {
                 rehash();
-                idx = hash_func(key) % array_size; 
+                idx = hash_func(key) & tmp; 
+                bmap = array[idx].bitmap;
             }
 
             size_t k;
-            for (k = idx; array[k].occupied; k = (k+1) % array_size);
+            for (k = idx; array[k].occupied; k = (k+1) & tmp);
 
-            int distance;
+            int distance, m, distance_k;
+            size_t j;
+            bool found;
             while ((distance = dist(k, idx)) > H-1) {
-                size_t j = find_furthest_neighbor(k);
-                bool found = false;
+                j = find_furthest_neighbor(k);
+                found = false;
                 
-                for (int i = 0; i < H; i++, j = (j+1) % array_size) {
+                for (distance_k = H-1; distance_k > 0; distance_k--, j = (j+1) & tmp) {
                     if (array[j].bitmap == 0) 
                         continue;
 
-                    int m;
                     for (m = 0; ((array[j].bitmap & (mask_msb_set >> m)) == 0); m++);                    
-                    size_t real_m = (j + m) % array_size;
-
-                    if (dist(real_m, idx) >= distance) 
+                    if (m >= distance_k)
                         continue;
 
-                    array[k].pair.first = std::move(array[real_m].pair.first);
-                    array[k].pair.second = std::move(array[real_m].pair.second);
-                    array[k].occupied = true;
-                    array[real_m].occupied = false;
+                    size_t real_m = (j + m) & tmp;
+                    array[k] = std::move(array[real_m]);
                     
-                    array[j].bitmap &= (mask_full_set ^ (mask_msb_set >> m));
-                    array[j].bitmap |= (mask_msb_set  >> dist(k, j));
+                    array[j].bitmap &= ~(mask_msb_set >> m);
+                    array[j].bitmap |= (mask_msb_set >> distance_k);
                     
                     k = real_m;
                     found = true;
@@ -210,33 +183,47 @@ class HopschotchHT {
                 }
             }
             
-            array[idx].bitmap |= (mask_msb_set  >> distance);
+            array[idx].bitmap |= (mask_msb_set >> distance);
             array[k].pair.first = std::forward<K>(key);
             array[k].pair.second = std::forward<V>(value);
             array[k].occupied = true;
+            total_occupied++; 
+
+            if ((double) total_occupied / array_size > 0.5)
+                rehash();
+
             return true;
         }
 
         Iterator find(const KT& key_val) {
-            if (array_size == 0)
+            if (total_occupied == 0)
                 return end();
             
-            size_t idx = hash_func(key_val) % array_size;
-            uint64_t bmap = array[idx].bitmap;
+            size_t tmp = array_size-1;
+            size_t idx = hash_func(key_val) & tmp;
+            uint8_t bmap = array[idx].bitmap;
 
-            for (int i = 0; i < H; i++, bmap <<= 1) 
-                if ((bmap & mask_msb_set) && comp_func(array[(idx+i) % array_size].pair.first, key_val))  
-                    return Iterator(&array[(idx+i) % array_size].pair);
+            size_t real_i;
+            for (int i = 0; i < H; i++) {
+                real_i = (idx+i) & tmp;
+                if ((bmap & (mask_msb_set >> i)) && comp_func(array[real_i].pair.first, key_val))  
+                    return Iterator(&array[real_i].pair);
+            }
 
             return end();
         }
 
-        Iterator begin() {
-            return (array_size == 0) ? end() : Iterator(&array[0].pair);
-        }
-
         Iterator end() {
             return Iterator(nullptr);
+        }
+
+        // set functions
+        size_t get_total_occupied() const {
+            return total_occupied;
+        }
+
+        size_t get_array_size() const {
+            return array_size;
         }
 };
 
