@@ -42,8 +42,8 @@ class CuckooHT {
         Compare comp_func;
         Hash1 hash_func1;
         Hash2 hash_func2;
-        BucketData<KT, VT>* array1 = NULL;
-        BucketData<KT, VT>* array2 = NULL;
+        BucketData<KT, VT>* array1;
+        BucketData<KT, VT>* array2;
         size_t array_size;
         size_t total_occupied;
         std::set<KT> set;
@@ -122,14 +122,14 @@ class CuckooHT {
         }
         
         template <typename K, typename V> 
-        bool emplace(K&& key, V&& value) {
-            if (find(key) != end())
-                return false;
-        
+        bool emplace(K&& key, V&& value) {        
             using Tk = std::decay_t<decltype(key)>;
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
+
+            if (find(key) != end())
+                return false;
 
             BucketData<KT, VT>* cur_array = array1;
             KT key_to_insert = std::forward<K>(key);
@@ -145,6 +145,8 @@ class CuckooHT {
                     cur_array[idx].pair.second = std::move(value_to_insert);
 
                     total_occupied++;
+                    if ((double)total_occupied / (2*array_size) > 0.5)
+                        rehash();
 
                     set.clear();
                     return true;
@@ -162,8 +164,6 @@ class CuckooHT {
                     }
                 }
             }
-            
-            set.clear();
         }    
 
         Iterator find(const KT& key_val) {

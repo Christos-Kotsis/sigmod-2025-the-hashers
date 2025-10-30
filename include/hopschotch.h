@@ -123,24 +123,17 @@ class HopschotchHT {
 
         template <typename K, typename V> 
         bool emplace(K&& key, V&& value) {
-            if (array_size == 0)
-                return false;
-
             using Tk = std::decay_t<decltype(key)>;
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
             
+            if (find(key) != end())
+                return false;
+            
             size_t tmp = array_size - 1;
             size_t idx = hash_func(key) & tmp;
             size_t bmap = array[idx].bitmap;
-
-            size_t real_i;
-            for (int i = 0; i < H; i++) {
-                real_i = (idx+i) & tmp;
-                if ((bmap & (mask_msb_set >> i)) && comp_func(array[real_i].pair.first, key))  
-                    return false;
-            }
 
             while (bmap == mask_full_set) {
                 rehash();
@@ -187,8 +180,8 @@ class HopschotchHT {
             array[k].pair.first = std::forward<K>(key);
             array[k].pair.second = std::forward<V>(value);
             array[k].occupied = true;
-            total_occupied++; 
 
+            total_occupied++; 
             if ((double) total_occupied / array_size > 0.5)
                 rehash();
 
@@ -217,13 +210,17 @@ class HopschotchHT {
             return Iterator(nullptr);
         }
 
-        // set functions
+        // test functions
         size_t get_total_occupied() const {
             return total_occupied;
         }
 
         size_t get_array_size() const {
             return array_size;
+        }
+
+        uint8_t get_bitmap_at(int bucket) const {
+            return array[bucket].bitmap;
         }
 };
 

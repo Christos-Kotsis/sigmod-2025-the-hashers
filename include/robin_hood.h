@@ -183,12 +183,12 @@ class RobinHoodHT {
             return -1;
         }
 
-        size_t get_array_size() const {
-            return array_size;
-        }
-
         size_t get_total_occupied() const {
             return total_occupied;
+        }
+
+        size_t get_array_size() const {
+            return array_size;
         }
 };
 
