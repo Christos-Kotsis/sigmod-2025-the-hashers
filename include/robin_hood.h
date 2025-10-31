@@ -99,6 +99,12 @@ class RobinHoodHT {
                 PointerType MyPtr;
         }; 
 
+        RobinHoodHT() {
+            array_size = 16;
+            total_occupied = 0;
+            array = new BucketData<KT, VT>[array_size];
+        }
+
         RobinHoodHT(size_t capacity) {
             array_size = nextPowerOfTwo(2*capacity);
             if (array_size == 0)

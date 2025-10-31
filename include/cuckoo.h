@@ -108,6 +108,12 @@ class CuckooHT {
                 PointerType MyPtr;
         }; 
 
+        CuckooHT() {
+            array_size = 16;
+            total_occupied = 0;
+            allocate_arrays();
+        };
+
         CuckooHT(size_t capacity) {
             array_size = nextPowerOfTwo(capacity);
             if (array_size == 0)
