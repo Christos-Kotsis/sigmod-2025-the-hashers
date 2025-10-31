@@ -1,0 +1,26 @@
+name: Build & Run
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+  workflow_dispatch:
+
+jobs:
+  run_queries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        query: [RH, CK, HS]
+
+    name: ${{ matrix.query }} build & run
+    steps:
+      - uses: actions/checkout@v4
+
+      # Run step
+      - name: Build & Run queries version: ${{ matrix.query }}
+        run: |
+          ./run_tests.sh ${{ matrix.query }}
+          

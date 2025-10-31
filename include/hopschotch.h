@@ -110,7 +110,7 @@ class HopschotchHT {
         }; 
 
         HopschotchHT() {
-            arra_size = 16;
+            array_size = 16;
             total_occupied = 0;
             array = new BucketData<KT, VT>[array_size];
         }
