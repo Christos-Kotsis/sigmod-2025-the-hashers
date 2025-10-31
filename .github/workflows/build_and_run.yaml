@@ -20,7 +20,5 @@ jobs:
       - uses: actions/checkout@v4
 
       # Run step
-      - name: Build & Run queries version: ${{ matrix.query }}
-        run: |
-          ./run_tests.sh ${{ matrix.query }}
-          
+      - name: Build & Run queries version ${{ matrix.query }}
+        run: ./run_tests.sh ${{ matrix.query }}
