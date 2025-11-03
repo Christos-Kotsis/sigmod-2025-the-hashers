@@ -21,4 +21,4 @@ jobs:
 
       # Run step
       - name: Build & Run queries version ${{ matrix.query }}
-        run: ./run_tests.sh ${{ matrix.query }}
+        run: ./scripts/run_tests.sh ${{ matrix.query }}

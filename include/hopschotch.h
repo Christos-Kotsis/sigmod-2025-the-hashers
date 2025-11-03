@@ -9,13 +9,13 @@
 
 namespace Hopschotch {
 
-const int H = 8;
+const int H = 16;
 
 template <typename KT, typename VT>
 struct BucketData {
     MyPair<KT, VT> pair;
     bool occupied = false;
-    uint8_t bitmap = 0;
+    uint16_t bitmap = 0;
 
     BucketData() = default;
     
@@ -23,10 +23,11 @@ struct BucketData {
     
     BucketData& operator=(const BucketData& other) = delete;
     
+    // bitmap is a per-bucket structure, independent of its current data
     BucketData(BucketData&& other) noexcept
     : pair(std::move(other.pair)) 
     , occupied(other.occupied) {
-        other.occupied = false;
+        other.occupied = false; 
     } 
     
     BucketData& operator=(BucketData&& other) noexcept {
@@ -47,8 +48,8 @@ class HopschotchHT {
         BucketData<KT, VT>* array; 
         size_t array_size;
         size_t total_occupied; 
-        uint8_t mask_full_set = 0xff;
-        uint8_t mask_msb_set = mask_full_set << 7;
+        uint16_t mask_full_set = 0xffff;
+        uint16_t mask_msb_set = mask_full_set << 15;
 
         size_t nextPowerOfTwo(size_t num) {
             size_t power = 1;
@@ -57,11 +58,12 @@ class HopschotchHT {
             return power;
         }
 
-        // distance from v to u 
+        // compute the distance from v to u 
         int dist(size_t u, size_t v) {
             return (u >= v) ? u - v : array_size + u - v;
         }  
 
+        // find the index which has the idx as its (H-1)th neighbor
         size_t find_furthest_neighbor(size_t idx) {
             return (idx >= H - 1) ? idx - (H - 1) :  array_size + idx - (H - 1);   
         }  
@@ -128,25 +130,25 @@ class HopschotchHT {
         }
 
         template <typename K, typename V> 
-        bool emplace(K&& key, V&& value) {
+        void emplace(K&& key, V&& value) {
             using Tk = std::decay_t<decltype(key)>;
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
             
-            if (find(key) != end())
-                return false;
-            
             size_t tmp = array_size - 1;
             size_t idx = hash_func(key) & tmp;
             size_t bmap = array[idx].bitmap;
 
-            while (bmap == mask_full_set) {
+            // if the neighborhood is full, an empty bucket 
+            // is not going to be created with shifts, rehash! 
+            while (bmap == mask_full_set) { 
                 rehash();
                 idx = hash_func(key) & tmp; 
                 bmap = array[idx].bitmap;
             }
 
+            // find the first empty bucket
             size_t k;
             for (k = idx; array[k].occupied; k = (k+1) & tmp);
 
@@ -158,17 +160,20 @@ class HopschotchHT {
                 found = false;
                 
                 for (distance_k = H-1; distance_k > 0; distance_k--, j = (j+1) & tmp) {
-                    if (array[j].bitmap == 0) 
+                    if (array[j].bitmap == 0) // no neighbor found for shift 
                         continue;
-
+                    
+                    // find the first empty bucket of j's neighborhood 
                     for (m = 0; ((array[j].bitmap & (mask_msb_set >> m)) == 0); m++);                    
-                    if (m >= distance_k)
+                    if (m >= distance_k) // the empty bucket is not closer to idx than k 
                         continue;
 
                     size_t real_m = (j + m) & tmp;
                     array[k] = std::move(array[real_m]);
                     
+                    // unset the (m)th bit of the bitmap
                     array[j].bitmap &= ~(mask_msb_set >> m);
+                    // set the (distance_k)th bit of the bitmap
                     array[j].bitmap |= (mask_msb_set >> distance_k);
                     
                     k = real_m;
@@ -176,22 +181,23 @@ class HopschotchHT {
                     break;
                 }
 
+                // no empty bucket exists in the neighborhood of 
+                // j which is closer to k than idx, rehash !
                 if (!found) {
                     rehash();
                     return emplace(std::forward<K>(key), std::forward<V>(value));
                 }
             }
             
-            array[idx].bitmap |= (mask_msb_set >> distance);
+            array[idx].bitmap |= (mask_msb_set >> distance); // set the (distance)th bit of the bitmap
             array[k].pair.first = std::forward<K>(key);
             array[k].pair.second = std::forward<V>(value);
             array[k].occupied = true;
 
             total_occupied++; 
+            // this is not going to be called, just for completeness
             if ((double) total_occupied / array_size > 0.5)
                 rehash();
-
-            return true;
         }
 
         Iterator find(const KT& key_val) {
@@ -200,7 +206,10 @@ class HopschotchHT {
             
             size_t tmp = array_size-1;
             size_t idx = hash_func(key_val) & tmp;
-            uint8_t bmap = array[idx].bitmap;
+            uint16_t bmap = array[idx].bitmap;
+
+            if (bmap == 0)
+                return end();
 
             size_t real_i;
             for (int i = 0; i < H; i++) {
@@ -225,7 +234,7 @@ class HopschotchHT {
             return array_size;
         }
 
-        uint8_t get_bitmap_at(int bucket) const {
+        uint16_t get_bitmap_at(int bucket) const {
             return array[bucket].bitmap;
         }
 };

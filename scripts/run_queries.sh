@@ -54,26 +54,22 @@ if [ "$#" -ne 1 ]; then
     usage
 fi
 
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
 arg="$1"
 case "$arg" in
     BS)
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
         run_BS
         ;;
     RH)
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
         run_RH
         ;;
     CK)
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
         run_CK
         ;;
     HS)
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
         run_HS
         ;;
     ALL)
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
         run_ALL
         ;;
     *)
