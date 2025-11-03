@@ -81,8 +81,8 @@ class CuckooHT {
         }
     public:
         using MutableValueType = MyPair<KT, VT>;
-        using ValueType = MyPair<const KT, VT>;
-        class Iterator {
+        using ValueType = MyPair<const KT, VT>; // in order not to be changed outside of this namespace
+        class Iterator { // only the necessary behavior
             public: 
                 using MutableValueType = CuckooHT::MutableValueType;
                 using MutablePointerType = MutableValueType*;
@@ -128,20 +128,18 @@ class CuckooHT {
         }
         
         template <typename K, typename V> 
-        bool emplace(K&& key, V&& value) {        
+        void emplace(K&& key, V&& value) {        
             using Tk = std::decay_t<decltype(key)>;
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
-
-            if (find(key) != end())
-                return false;
 
             BucketData<KT, VT>* cur_array = array1;
             KT key_to_insert = std::forward<K>(key);
             VT value_to_insert = std::forward<V>(value);
 
             while(1) {
+                // depending on the current array choose the appropriate hash function
                 size_t hash_value = (cur_array == array1) ? hash_func1(key_to_insert) : hash_func2(key_to_insert);
                 size_t idx = hash_value & (array_size-1);
 
@@ -151,17 +149,20 @@ class CuckooHT {
                     cur_array[idx].pair.second = std::move(value_to_insert);
 
                     total_occupied++;
+                    // this is not going to be called, just for completeness
                     if ((double)total_occupied / (2*array_size) > 0.5)
                         rehash();
 
                     set.clear();
-                    return true;
+                    return;
                 } 
                 else {
                     std::swap(key_to_insert, cur_array[idx].pair.first);
                     std::swap(value_to_insert, cur_array[idx].pair.second);
                     cur_array = (cur_array == array1) ? array2 : array1;
-
+                    
+                    // on this set, the evicted elements of the current insertion are stored, 
+                    // in case an already existing element is inserted again a cycle is detected, rehash!
                     auto itr = set.insert(key_to_insert);
                     if(!itr.second) {
                         rehash();

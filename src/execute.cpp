@@ -5,6 +5,7 @@
 #include "robin_hood.h"
 #include "cuckoo.h"
 #include "hopschotch.h"
+#include "hash_class.h"
 
 
 namespace Contest {
@@ -26,11 +27,11 @@ struct JoinAlgorithm {
         #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
             std::unordered_map<T, std::vector<size_t>> hash_table;
         #elif defined(RH)
-            RobinHood::RobinHoodHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+            RobinHood::RobinHoodHT<T, std::vector<size_t>, HashClass::TinyHash<T>> hash_table((build_left) ? left.size() : right.size());
         #elif defined(CK)
-            Cuckoo::CuckooHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+            Cuckoo::CuckooHT<T, std::vector<size_t>, HashClass::Hasher<T>, HashClass::FastHash<T>> hash_table((build_left) ? left.size() : right.size());
         #elif defined(HS)
-            Hopschotch::HopschotchHT<T, std::vector<size_t>> hash_table((build_left) ? left.size() : right.size());
+            Hopschotch::HopschotchHT<T, std::vector<size_t>, HashClass::Hasher<T>> hash_table((build_left) ? left.size() : right.size());
         #endif
 
         namespace views = ranges::views;
