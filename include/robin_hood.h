@@ -71,9 +71,9 @@ class RobinHoodHT {
         }
 
     public:
-        using MutableValueType = MyPair<KT, VT>;
-        using ValueType = MyPair<const KT, VT>;
-        class Iterator { 
+        using MutableValueType = MyPair<KT, VT>; 
+        using ValueType = MyPair<const KT, VT>; // in order not to be changed outside of this namespace
+        class Iterator { // only the necessary behavior
             public: 
                 using MutableValueType = RobinHoodHT::MutableValueType;
                 using MutablePointerType = MutableValueType*;
@@ -118,43 +118,37 @@ class RobinHoodHT {
         }
 
         template <typename K, typename V> 
-        bool emplace(K&& key, V&& value) {
+        void emplace(K&& key, V&& value) {
             using Tk = std::decay_t<decltype(key)>;
             using Vt = std::decay_t<decltype(value)>;
             if constexpr (not (std::is_same_v<Tk, KT> and std::is_same_v<Vt, VT>))
                 throw std::runtime_error("wrong type of field");
 
             size_t idx = hash_func(key) & (array_size-1);
-            size_t psl = 0;
+            size_t vpsl = 0;
 
             KT key_to_insert = std::forward<K>(key);
             VT value_to_insert = std::forward<V>(value);
-            bool swap_done = false;
 
             while (array[idx].occupied) {
-                if (!swap_done && array[idx].psl == psl && comp_func(array[idx].pair.first, key_to_insert))
-                    return false;
-
-                if (array[idx].psl < psl) {
-                    swap_done = true;
+                if (array[idx].psl < vpsl) {
                     std::swap(array[idx].pair.first, key_to_insert);
                     std::swap(array[idx].pair.second, value_to_insert);
-                    std::swap(array[idx].psl, psl);
+                    std::swap(array[idx].psl, vpsl);
                 }
                 idx = (idx+1) & (array_size-1);
-                psl++;
+                vpsl++;
             }
 
             array[idx].occupied = true;
-            array[idx].psl = psl;
+            array[idx].psl = vpsl;
             array[idx].pair.first = std::move(key_to_insert);
             array[idx].pair.second = std::move(value_to_insert);
             total_occupied++;
-
+            
+            // this is not going to be called, just for completeness
             if ((double)total_occupied / array_size > 0.5)
                 rehash();
-            
-            return true;
         }
 
         Iterator find(const KT& key_val) {
@@ -162,11 +156,11 @@ class RobinHoodHT {
                 return end();
 
             size_t idx = hash_func(key_val) & (array_size-1);            
-            for (size_t i = idx, cur_psl = 0; ;i = (i+1) & (array_size-1), cur_psl++) {
-                if (!array[i].occupied || array[i].psl < cur_psl)
+            for (size_t i = idx, vpsl = 0; ;i = (i+1) & (array_size-1), vpsl++) {
+                if (!array[i].occupied || array[i].psl < vpsl)
                     return end();
-
-                if (array[i].psl == cur_psl && comp_func(array[i].pair.first, key_val))
+            
+                if (array[i].psl == vpsl && comp_func(array[i].pair.first, key_val))
                     return Iterator(&array[i].pair);
             }
         }
@@ -178,12 +172,12 @@ class RobinHoodHT {
         // test functions
         size_t get_psl(const KT& key_val) {
             size_t idx = hash_func(key_val) & (array_size-1);            
-            for (size_t i = idx, cur_psl = 0; ; i = (i+1) & (array_size-1), cur_psl++) {
-                if (!array[i].occupied || array[i].psl < cur_psl)
+            for (size_t i = idx, vpsl = 0; ; i = (i+1) & (array_size-1), vpsl++) {
+                if (!array[i].occupied || array[i].psl < vpsl)
                     return -1;
 
-                if (array[i].psl == cur_psl && comp_func(array[i].pair.first, key_val))
-                    return cur_psl;
+                if (array[i].psl == vpsl && comp_func(array[i].pair.first, key_val))
+                    return vpsl;
             }
 
             return -1;

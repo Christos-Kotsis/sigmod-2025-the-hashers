@@ -4,15 +4,15 @@
 Authors
 --------
 
-Κώτσης Χρήστος        ΑΜ: 1115-2022-00087
-Βασιλειάδης Κλέανθης  AM: 1115-2022-00017
-Καπέλλας Εκτορας      ΑΜ: 1115-2022-00061
+* Κώτσης Χρήστος        ΑΜ: 1115-2022-00087
+* Βασιλειάδης Κλέανθης  AM: 1115-2022-00017
+* Καπέλλας Έκτορας      ΑΜ: 1115-2022-00061
 
 Η εργασία υλοποιήθηκε ομαδικά με ίση συμμετοχή και συνεισφορά των μελών. 
 Τα κομμάτια κώδικα που έγραψε ο καθέ ενας αντιστοιχούν στα commits του στο repo.
 
 Οι υλοποιήσεις των hash tables που έχουμε φτιάξει, έχουν γινει με τέτοιο τρόπο ωστε να μην χρειαστεί καμία 
-αλλαγή στο execute.cpp και κατά βάση περιέχουν τις απολύτως απαραίτητες λειτουργίες για την ενσωμάτωση τους 
+αλλαγή στο `execute.cpp` και κατά βάση περιέχουν τις απολύτως απαραίτητες λειτουργίες για την ενσωμάτωση τους 
 στο join pipeline. 
 
 Compilation & Run
@@ -24,20 +24,20 @@ Compilation & Run
 
 1) unordered map
 
-Για τα queries: ./run_queries.sh BS
-Για τα tests:  -
+* Για τα queries: `./scripts/run_queries.sh BS`
+* Για τα tests:  -
 
 2) Robin Hood Hashing
 
-Για τα queries: ./run_queries.sh RH
-Για τα tests:  ./run_tests.sh RH
+* Για τα queries: `./scripts/run_queries.sh RH`
+* Για τα tests:  `./scripts/run_tests.sh RH`
 
 3) Cuckoo Hashing
 
-Για τα queries: ./run_queries.sh CK
-Για τα tests:  ./run_tests.sh CK
+* Για τα queries: `./scripts/run_queries.sh CK`
+* Για τα tests:  `./scripts/run_tests.sh CK`
 
 4) Hopschotch Hashing
 
-Για τα queries: ./run_queries.sh HS
-Για τα tests:  ./run_tests.sh HS
+* Για τα queries: `./scripts/run_queries.sh HS`
+* Για τα tests:  `./scripts/run_tests.sh HS`
