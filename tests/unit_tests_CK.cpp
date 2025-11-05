@@ -1,8 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include "cuckoo.h"
+#include "hash_class.h"
 
 TEST_CASE("Emplace", "[emplace]") {
-    Cuckoo::CuckooHT<int, int> hash_table_int(10);
+    Cuckoo::CuckooHT<int, int, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> hash_table_int(10);
     Cuckoo::CuckooHT<double, double> hash_table_float(10);
     Cuckoo::CuckooHT<const char*, const char*> hash_table_string(10);
 
@@ -35,7 +36,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("Inserting causes kickout without rehasing") {
-        Cuckoo::CuckooHT<int, int> small_hash_table(4);
+        Cuckoo::CuckooHT<int, int, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> small_hash_table(4);
         small_hash_table.emplace(1, 10);
         REQUIRE(small_hash_table.get_total_occupied() == 1);
 
@@ -48,7 +49,7 @@ TEST_CASE("Emplace", "[emplace]") {
 }
 
 TEST_CASE("Find", "[find]") {
-    Cuckoo::CuckooHT<int, const char*> hash_table(10);
+    Cuckoo::CuckooHT<int, const char*, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> hash_table(10);
     hash_table.emplace(10, "ten");
     hash_table.emplace(20, "twenty");
 
@@ -64,7 +65,7 @@ TEST_CASE("Find", "[find]") {
     }
 
     SECTION("Find searches on the second array") {
-        Cuckoo::CuckooHT<int, int> small_hash_table(4);
+        Cuckoo::CuckooHT<int, int, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> small_hash_table(4);
         small_hash_table.emplace(1, 10);
         small_hash_table.emplace(5, 30);
         small_hash_table.emplace(4, 40);
@@ -84,7 +85,7 @@ TEST_CASE("Find", "[find]") {
 TEST_CASE("Rehash", "[rehash]") {
     
     SECTION("Rehashing only one time") {
-        Cuckoo::CuckooHT<int, int> hash_table(4);
+        Cuckoo::CuckooHT<int, int, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> hash_table(4);
         for(int i = 0; i < 4*4; i+=4) 
             hash_table.emplace(i, i * 10);
         
@@ -94,7 +95,7 @@ TEST_CASE("Rehash", "[rehash]") {
     }
 
     SECTION("Rehashing many times and stress test") {
-        Cuckoo::CuckooHT<int, int> hash_table(10000);
+        Cuckoo::CuckooHT<int, int, HashClass::IntIdentityHasher, HashClass::IntIdentityHasher> hash_table(10000);
         for(int i = 0; i < 10000 * 10000; i += 10000) 
             hash_table.emplace(i, i + 10);
         

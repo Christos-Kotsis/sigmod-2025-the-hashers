@@ -71,17 +71,13 @@ class RobinHoodHT {
         }
 
     public:
-        using MutableValueType = MyPair<KT, VT>; 
-        using ValueType = MyPair<const KT, VT>; // in order not to be changed outside of this namespace
         class Iterator { // only the necessary behavior
             public: 
-                using MutableValueType = RobinHoodHT::MutableValueType;
-                using MutablePointerType = MutableValueType*;
-                using ValueType = RobinHoodHT::ValueType;
+                using ValueType = MyPair<KT, VT>;
                 using PointerType = ValueType*;
 
-                Iterator(MutablePointerType ptr) 
-                : MyPtr(reinterpret_cast<PointerType>(ptr)) {}
+                Iterator(PointerType ptr) 
+                : MyPtr(ptr) {}
             
                 bool operator==(const Iterator& other) const {
                     return MyPtr == other.MyPtr;

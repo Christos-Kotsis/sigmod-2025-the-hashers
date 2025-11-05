@@ -80,17 +80,13 @@ class CuckooHT {
             delete[] old_array2;
         }
     public:
-        using MutableValueType = MyPair<KT, VT>;
-        using ValueType = MyPair<const KT, VT>; // in order not to be changed outside of this namespace
         class Iterator { // only the necessary behavior
             public: 
-                using MutableValueType = CuckooHT::MutableValueType;
-                using MutablePointerType = MutableValueType*;
-                using ValueType = CuckooHT::ValueType;
+                using ValueType = MyPair<KT, VT>;
                 using PointerType = ValueType*;
 
-                Iterator(MutablePointerType ptr) 
-                : MyPtr(reinterpret_cast<PointerType>(ptr)) {}
+                Iterator(PointerType ptr) 
+                : MyPtr(ptr) {}
             
                 bool operator==(const Iterator& other) const {
                     return MyPtr == other.MyPtr;
@@ -165,8 +161,8 @@ class CuckooHT {
                     // in case an already existing element is inserted again a cycle is detected, rehash!
                     auto itr = set.insert(key_to_insert);
                     if(!itr.second) {
-                        rehash();
                         set.clear();
+                        rehash();
                         return emplace(std::move(key_to_insert), std::move(value_to_insert));
                     }
                 }

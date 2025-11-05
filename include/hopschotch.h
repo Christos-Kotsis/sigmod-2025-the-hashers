@@ -83,17 +83,13 @@ class HopschotchHT {
         } 
     
     public:
-        using MutableValueType = MyPair<KT, VT>;
-        using ValueType = MyPair<const KT, VT>;
         class Iterator { // only the necessary behavior
             public: 
-                using MutableValueType = HopschotchHT::MutableValueType;
-                using MutablePointerType = MutableValueType*;
-                using ValueType = HopschotchHT::ValueType;
+                using ValueType = MyPair<KT, VT>;
                 using PointerType = ValueType*;
 
-                Iterator(MutablePointerType ptr) 
-                : MyPtr(reinterpret_cast<PointerType>(ptr)) {}
+                Iterator(PointerType ptr) 
+                : MyPtr(ptr) {}
             
                 bool operator==(const Iterator& other) const {
                     return MyPtr == other.MyPtr;
@@ -144,6 +140,7 @@ class HopschotchHT {
             // is not going to be created with shifts, rehash! 
             while (bmap == mask_full_set) { 
                 rehash();
+                tmp = array_size - 1;
                 idx = hash_func(key) & tmp; 
                 bmap = array[idx].bitmap;
             }

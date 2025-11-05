@@ -1,10 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include "hopschotch.h"
+#include "hash_class.h"
 
 TEST_CASE("Emplace", "[emplace]") {
-    Hopschotch::HopschotchHT<int, int> hash_table_int(4);
+    Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table_int(4);
     Hopschotch::HopschotchHT<double, double> hash_table_double(4);
-    Hopschotch::HopschotchHT<int, const char*> hash_table_string(4);
+    Hopschotch::HopschotchHT<int, const char*, HashClass::IntIdentityHasher> hash_table_string(4);
 
     SECTION("Simple insertions") {
         hash_table_int.emplace(1, 10);
@@ -35,7 +36,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("Same hash") {
-        Hopschotch::HopschotchHT<int, int> hash_table(5);
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(5);
         int size = hash_table.get_array_size();
         for (int i = 0; i < 5; i++) 
             hash_table.emplace(i*size, i + 100);            
@@ -43,7 +44,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("One key per neighborhood") {
-        Hopschotch::HopschotchHT<int, int> hash_table(32); 
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(32); 
         for (int i = 0; i < 32; i ++)
             hash_table.emplace(i, i);
         REQUIRE(hash_table.get_total_occupied() == 32);
@@ -55,7 +56,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("Full neighborhood") {
-        Hopschotch::HopschotchHT<int, int> hash_table(32); 
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(32); 
         for (int i = 0; i < hash_table.get_array_size() * 16; i += hash_table.get_array_size())
             hash_table.emplace(i, i);
 
@@ -66,7 +67,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("Empty not found in neighborhood"){
-        Hopschotch::HopschotchHT<int, int> hash_table(32); 
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(32); 
 
         // first 32 buckets -> bitmap = 0x80
         for (int i = 0; i <= 32; i ++)
@@ -100,7 +101,7 @@ TEST_CASE("Emplace", "[emplace]") {
     }
 
     SECTION("Wrap-around") {
-        Hopschotch::HopschotchHT<int, int> hash_table(32);
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(32);
 
         int sz = hash_table.get_array_size();
         for (int i = 0; i < 15; i++)
@@ -112,7 +113,7 @@ TEST_CASE("Emplace", "[emplace]") {
 }
 
 TEST_CASE("Find", "[find]") {
-    Hopschotch::HopschotchHT<int, double> hash_table(4);
+    Hopschotch::HopschotchHT<int, double, HashClass::IntIdentityHasher> hash_table(4);
     hash_table.emplace(10, 1.5);
     hash_table.emplace(20, 2.5);
 
@@ -137,7 +138,7 @@ TEST_CASE("Find", "[find]") {
 TEST_CASE("Rehash", "[rehash]") {
 
     SECTION("Full neighborhood rehash") {
-        Hopschotch::HopschotchHT<int, int> hash_table(32);
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(32);
         
         int sz = hash_table.get_array_size();
         for (int i = 0; i < sz * 16; i += hash_table.get_array_size())
@@ -152,7 +153,7 @@ TEST_CASE("Rehash", "[rehash]") {
     }
 
     SECTION("Rehashing many times and stress test") {
-        Hopschotch::HopschotchHT<int, int> hash_table(10000);
+        Hopschotch::HopschotchHT<int, int, HashClass::IntIdentityHasher> hash_table(10000);
 
         for(int i = 0; i < 10000 * 10000; i += 10000)
             hash_table.emplace(i, i * 2);
