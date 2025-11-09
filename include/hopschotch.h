@@ -145,7 +145,7 @@ class HopschotchHT {
                 bmap = array[idx].bitmap;
             }
 
-            // find the first non-empty bucket
+            // find the first empty bucket
             size_t k;
             for (k = idx; array[k].occupied; k = (k+1) & tmp);
 
@@ -160,7 +160,7 @@ class HopschotchHT {
                     if (array[j].bitmap == 0) // no neighbor found for shift 
                         continue;
                     
-                    // find the first empty bucket of j's neighborhood 
+                    // find the first non-empty bucket of j's neighborhood
                     for (m = 0; ((array[j].bitmap & (mask_msb_set >> m)) == 0); m++);                    
                     if (m >= distance_k) // the empty bucket is not closer to idx than k 
                         continue;
