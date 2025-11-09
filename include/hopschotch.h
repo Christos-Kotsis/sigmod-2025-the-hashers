@@ -145,7 +145,7 @@ class HopschotchHT {
                 bmap = array[idx].bitmap;
             }
 
-            // find the first empty bucket
+            // find the first non-empty bucket
             size_t k;
             for (k = idx; array[k].occupied; k = (k+1) & tmp);
 
