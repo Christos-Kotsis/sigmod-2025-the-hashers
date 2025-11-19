@@ -3,15 +3,19 @@
 #include <table.h>
 #include <inner_column.h>
 
+#include <iostream>
+
 #include "robin_hood.h"
 #include "cuckoo.h"
 #include "hopschotch.h"
 #include "hash_class.h"
-#include "my_types.h"
+#include "myTypes.h"
+#include "IntermediateColumnBuilder.h"
 
 namespace Contest {
 
-using ExecuteResult = std::vector<std::vector<value_t>>;
+using ExecuteResult = my_column_store;
+
 ExecuteResult execute_intermediate_impl(const Plan& plan, size_t node_idx);
 
 bool get_bitmap(const uint8_t* bitmap, uint16_t idx) {
@@ -50,21 +54,22 @@ struct JoinAlgorithm {
         #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
             std::unordered_map<int32_t, std::vector<size_t>> hash_table;
         #elif defined(RH)
-            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #elif defined(CK)
-            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #elif defined(HS)
-            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #endif
 
         ExecuteResult& first = (build_left) ? left : right;
-        size_t first_col = (build_left) ? left_col : right_col;
         ExecuteResult& second = (build_left) ? right : left;
+        size_t first_col = (build_left) ? left_col : right_col;
         size_t second_col = (build_left) ? right_col : left_col;
-        namespace views = ranges::views;
+        size_t first_rows = build_left ? left.cols[0].size() : right.cols[0].size();
+        size_t second_rows = build_left ? right.cols[0].size() : left.cols[0].size();
 
-        for (auto&& [idx, record]: first | views::enumerate) {
-            value_t val = record[first_col];    
+        for (size_t idx = 0; idx < first_rows; idx++) {
+            value_t val = first.cols[first_col].get(idx);
             if (val.is_int32()) {
                 int32_t key = val.get_int32();
                 if (auto itr = hash_table.find(key); itr == hash_table.end()) {
@@ -76,34 +81,25 @@ struct JoinAlgorithm {
                 throw std::runtime_error("wrong type of field");
             }
         }
-        for (auto& second_record: second) {
-            value_t val = second_record[second_col]; 
+
+        IntermediateColumnBuilder builder(output_attrs, left.cols.size(), right.cols.size());
+
+        for (size_t idx = 0; idx < second_rows; idx++) {
+            value_t val = second.cols[second_col].get(idx);
             if (val.is_int32()) {
                 int32_t key = val.get_int32();
                 if (auto itr = hash_table.find(key); itr != hash_table.end()) { 
                     for (auto first_idx: itr->second) {
-
-                        auto& left_record = (build_left) ? first[first_idx] : second_record;
-                        auto& right_record = (build_left) ? second_record : first[first_idx];
-
-                        std::vector<value_t> new_record;
-                        new_record.reserve(output_attrs.size());
-                        for (auto [col_idx, _]: output_attrs) {
-                            if (col_idx < left_record.size()) {
-                                new_record.emplace_back(left_record[col_idx]);
-                            } else {
-                                new_record.emplace_back(
-                                    right_record[col_idx - left_record.size()]);
-                            }
-                        }
-                        
-                        results.emplace_back(std::move(new_record));
+                        size_t left_idx  = build_left ? first_idx : idx;
+                        size_t right_idx = build_left ? idx : first_idx;  
+                        builder.append(left, right, left_idx, right_idx);
                     }
                 }
             } else if (!val.is_none()) {
                 throw std::runtime_error("wrong type of field");
             }
         }
+        results = builder.finalize();
     }
 };
 
@@ -353,6 +349,7 @@ struct ColumnVarchar {
  * Keeps only the columns defined in output_attrs, and uses bindings
  * to map each output column to the correct internal vector (INT32 or varchar). */
 struct ColumnBuilder {
+
     struct ColBinding {
         DataType type;
         int idx;
@@ -363,9 +360,12 @@ struct ColumnBuilder {
     std::vector<ColumnINT32>     int32_cols;
     std::vector<ColumnVarchar>   varchar_cols;
     size_t                       total_rows = 0;
+    size_t left_input_cols = 0;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
 
-    ColumnBuilder(const std::vector<std::tuple<size_t, DataType>>& attrs, const Plan& plan) : output_attrs(attrs) {
+    ColumnBuilder(const std::vector<std::tuple<size_t, DataType>>& attrs,const Plan& plan,size_t left_input_cols_ = 0) 
+                : output_attrs(attrs), left_input_cols(left_input_cols_){
+        
         table.num_rows = 0;
         table.columns.reserve(output_attrs.size());
         bindings.reserve(output_attrs.size());
@@ -373,7 +373,6 @@ struct ColumnBuilder {
         for (auto& [_, type] : output_attrs) {
             table.columns.emplace_back(type);
             Column& col = table.columns.back();
-
             switch (type) {
                 case DataType::INT32: {
                     int idx = static_cast<int>(int32_cols.size());
@@ -387,26 +386,26 @@ struct ColumnBuilder {
                     bindings.push_back({ DataType::VARCHAR, idx });
                     break;
                 }
-                default: 
+                default:
                     throw std::runtime_error("ColumnBuilder: Unsupported DataType at root!");
             }
         }
     }
 
-    void append(const std::vector<value_t>& left_record, const std::vector<value_t>& right_record) {
+    void append(const my_column_store& left, const my_column_store& right, size_t left_row, size_t right_row) {
+        
         for (size_t idx = 0; idx < output_attrs.size(); ++idx) {
             const auto& [col_idx, type] = output_attrs[idx];
-            
-            bool from_left = col_idx < left_record.size();
-            const value_t* value = from_left ? &left_record[col_idx] : &right_record[col_idx - left_record.size()];
+            bool from_left = col_idx < left_input_cols;
+            value_t value = from_left ? left.cols[col_idx].get(left_row) : right.cols[col_idx - left_input_cols].get(right_row);
 
             auto& binding = bindings[idx];
             switch (binding.type) {
                 case DataType::INT32:
-                    int32_cols[binding.idx].append(*value);
+                    int32_cols[binding.idx].append(value);
                     break;
                 case DataType::VARCHAR:
-                    varchar_cols[binding.idx].append(*value);
+                    varchar_cols[binding.idx].append(value);
                     break;
                 default:
                     throw std::runtime_error("ColumnBuilder: Unsupported DataType at root!");
@@ -416,10 +415,10 @@ struct ColumnBuilder {
     }
 
     ColumnarTable finalize() {
-        for (auto& col: int32_cols) 
+        for (auto& col: int32_cols)
             col.finalize();
 
-        for (auto& col: varchar_cols) 
+        for (auto& col: varchar_cols)
             col.finalize();
 
         table.num_rows = total_rows;
@@ -440,21 +439,22 @@ struct RootJoinAlgorithm {
         #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
             std::unordered_map<int32_t, std::vector<size_t>> hash_table;
         #elif defined(RH)
-            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #elif defined(CK)
-            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #elif defined(HS)
-            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.size() : right.size());
+            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
         #endif
 
         ExecuteResult& first = (build_left) ? left : right;
-        size_t first_col = (build_left) ? left_col : right_col;
         ExecuteResult& second = (build_left) ? right : left;
+        size_t first_col = (build_left) ? left_col : right_col;
         size_t second_col = (build_left) ? right_col : left_col;
-        namespace views = ranges::views;
+        size_t first_rows  = first.cols.empty() ? 0 : first.cols[0].size();
+        size_t second_rows = second.cols.empty() ? 0 : second.cols[0].size();
 
-        for (auto&& [idx, record]: first | views::enumerate) {
-            const value_t& val = record[first_col]; 
+        for (size_t idx = 0; idx < first_rows; idx++) {
+            const value_t& val = first.cols[first_col].get(idx);
             if (val.is_int32()) {
                 const int32_t key = val.get_int32();
                 if (auto itr = hash_table.find(key); itr == hash_table.end()) {
@@ -467,17 +467,18 @@ struct RootJoinAlgorithm {
             }
         }
 
-        ColumnBuilder  colBuilder(output_attrs, plan);
-        for (auto& second_record: second) {
-            const value_t& val = second_record[second_col]; 
+        size_t left_input_cols = left.cols.size();
+        ColumnBuilder colBuilder(output_attrs, plan, left_input_cols);
+
+        for (size_t idx = 0; idx < second_rows; idx++) {
+            const value_t& val = second.cols[second_col].get(idx);
             if (val.is_int32()) {
                 const int32_t key = val.get_int32();
                 if (auto itr = hash_table.find(key); itr != hash_table.end()) {
                     for (auto first_idx: itr->second) {
-                        auto& left_record = (build_left) ? first[first_idx] : second_record;
-                        auto& right_record = (build_left) ? second_record : first[first_idx];
-                        
-                        colBuilder.append(left_record, right_record);
+                        auto& left_idx  = build_left ? first_idx : idx;
+                        auto& right_idx = build_left ? idx : first_idx;
+                        colBuilder.append(left, right, left_idx, right_idx);
                     }
                 }
             } else if (!val.is_none()) {
@@ -502,7 +503,6 @@ ColumnarTable execute_root_hash_join(const Plan&     plan,
     auto                           right       = execute_intermediate_impl(plan, right_idx);
 
     ColumnarTable results; 
-    
 
     RootJoinAlgorithm root_join_algorithm{.build_left = join.build_left,
         .left                                = left,
@@ -523,9 +523,9 @@ ExecuteResult execute_scan(const Plan&               plan,
 
     auto                           table_id = scan.base_table_id;
     auto&                          table    = plan.inputs[table_id];
-
+    
     namespace views = ranges::views;
-    std::vector<std::vector<value_t>> results(table.num_rows, std::vector<value_t>(output_attrs.size()));
+    my_column_store results(output_attrs.size());
 
     auto task = [&](size_t begin, size_t end) {
         for (size_t column_idx = begin; column_idx < end; ++column_idx) {
@@ -549,12 +549,11 @@ ExecuteResult execute_scan(const Plan&               plan,
                             if (row_idx >= table.num_rows) {
                                 throw std::runtime_error("row_idx");
                             }
-                            results[row_idx++][column_idx] = value_t(value);
-                            if (!results[row_idx-1][column_idx].is_int32()) {
-                                throw std::runtime_error("should not be none");
-                            }
+                            results.cols[column_idx].append(value_t(value));
+                            row_idx++;
                         } else {
-                            ++row_idx;
+                            results.cols[column_idx].append(value_t());
+                            row_idx++;
                         }
                     }
                     break;
@@ -565,7 +564,8 @@ ExecuteResult execute_scan(const Plan&               plan,
                         if (row_idx >= table.num_rows) {
                             throw std::runtime_error("row_idx");
                         }
-                        results[row_idx++][column_idx] = value_t(table_id, in_col_idx, page_id, 0);
+                        results.cols[column_idx].append(value_t(table_id, in_col_idx, page_id, 0));
+                        row_idx++;
                     } else if (!(num_rows == 0xfffe)) {
                         auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
                         for (uint16_t i = 0; i < num_rows; ++i) {
@@ -573,9 +573,11 @@ ExecuteResult execute_scan(const Plan&               plan,
                                 if (row_idx >= table.num_rows) {
                                     throw std::runtime_error("row_idx");
                                 }
-                                results[row_idx++][column_idx] = value_t(table_id, in_col_idx, page_id, i + 1);
+                                results.cols[column_idx].append(value_t(table_id, in_col_idx, page_id, i + 1));
+                                row_idx++;
                             } else {
-                                ++row_idx;
+                                results.cols[column_idx].append(value_t());
+                                row_idx++;
                             }
                         }
                     }
