@@ -4,14 +4,14 @@ struct value_t {
 private:
 
     enum { INT32, VARCHAR, NONE } type;
-    union { int32_t int32_value; uint64_t string_value; } val;
+    union { uint32_t int32_value; uint64_t string_value; } val;
     
 public:
     
     value_t() 
     : type(NONE) {}
     
-    value_t(int32_t v)
+    value_t(uint32_t v)
     : type(INT32) { 
         val.int32_value = v; 
     }
@@ -36,13 +36,13 @@ public:
         return type == NONE; 
     }
 
-    int32_t get_int32() const {
+    uint32_t get_int32() const {
         if (type != INT32) 
             throw std::runtime_error("Not an INT32 value");
         return val.int32_value;
     }
 
-    int64_t get_varchar() const {
+    uint64_t get_varchar() const {
         if (type != VARCHAR) 
             throw std::runtime_error("Not a VARCHAR value");
         return val.string_value;
