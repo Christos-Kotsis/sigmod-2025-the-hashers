@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(ZLIB REQUIRED)
+
 Include(FetchContent)
 
 FetchContent_Declare(
@@ -106,14 +108,14 @@ endif()
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_executable(build_cache ${SIGMODPC_SRC} tests/read_sql.cpp)
-    target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
+    target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb ZLIB::ZLIB)
     target_compile_definitions(build_cache PRIVATE TEAMOPT_USE_DUCKDB TEAMOPT_BUILD_CACHE)
     target_include_directories(build_cache PRIVATE include)
 
     foreach(VARIANT BS RH CK HS)
         set(TARGET_NAME fast_${VARIANT})
         add_executable(${TARGET_NAME} ${SIGMODPC_SRC} tests/read_sql.cpp)
-        target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser)
+        target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser ZLIB::ZLIB)
         target_include_directories(${TARGET_NAME} PRIVATE include)
         if(NOT VARIANT STREQUAL "BS")
             target_compile_definitions(${TARGET_NAME} PRIVATE ${VARIANT})
@@ -121,7 +123,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     endforeach()
 endif()
 
-target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
+target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb ZLIB::ZLIB)
 target_compile_definitions(run PRIVATE TEAMOPT_USE_DUCKDB)
 target_link_libraries(build_database PRIVATE fmt duckdb)
 target_link_libraries(unit_tests PRIVATE re2 range-v3 fmt Catch2::Catch2WithMain)
