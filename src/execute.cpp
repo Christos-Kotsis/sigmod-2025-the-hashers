@@ -11,6 +11,7 @@
 #include "hash_class.h"
 #include "myTypes.h"
 #include "IntermediateColumnBuilder.h"
+#include "unchained_ht.h"
 
 namespace Contest {
 
@@ -51,15 +52,15 @@ struct JoinAlgorithm {
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
 
     auto run() {
-        #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
-            std::unordered_map<int32_t, std::vector<size_t>> hash_table;
-        #elif defined(RH)
-            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #elif defined(CK)
-            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #elif defined(HS)
-            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #endif
+        // #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
+        //     std::unordered_map<int32_t, std::vector<size_t>> hash_table;
+        // #elif defined(RH)
+        //     RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #elif defined(CK)
+        //     Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #elif defined(HS)
+        //     Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #endif
 
         ExecuteResult& first = (build_left) ? left : right;
         ExecuteResult& second = (build_left) ? right : left;
@@ -68,30 +69,22 @@ struct JoinAlgorithm {
         size_t first_rows = build_left ? left.cols[0].size() : right.cols[0].size();
         size_t second_rows = build_left ? right.cols[0].size() : left.cols[0].size();
 
-        for (size_t idx = 0; idx < first_rows; idx++) {
-            value_t val = first.cols[first_col].get(idx);
-            if (val.is_int32()) {
-                int32_t key = val.get_int32();
-                if (auto itr = hash_table.find(key); itr == hash_table.end()) {
-                    hash_table.emplace(key, std::vector<size_t>(1, idx));
-                } else {
-                    itr->second.push_back(idx);
-                }
-            } else if (!val.is_none()) {
-                throw std::runtime_error("wrong type of field");
-            }
-        }
-
+        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
+        
         IntermediateColumnBuilder builder(output_attrs, left.cols.size(), right.cols.size());
 
+        UnchainedHashTable::Tuple *start, *end, *cur;
         for (size_t idx = 0; idx < second_rows; idx++) {
             value_t val = second.cols[second_col].get(idx);
             if (val.is_int32()) {
                 int32_t key = val.get_int32();
-                if (auto itr = hash_table.find(key); itr != hash_table.end()) { 
-                    for (auto first_idx: itr->second) {
-                        size_t left_idx  = build_left ? first_idx : idx;
-                        size_t right_idx = build_left ? idx : first_idx;  
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key) 
+                            continue;
+
+                        size_t left_idx  = build_left ? cur->record : idx;
+                        size_t right_idx = build_left ? idx : cur->record;  
                         builder.append(left, right, left_idx, right_idx);
                     }
                 }
@@ -436,15 +429,15 @@ struct RootJoinAlgorithm {
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
 
     auto run() {
-        #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
-            std::unordered_map<int32_t, std::vector<size_t>> hash_table;
-        #elif defined(RH)
-            RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #elif defined(CK)
-            Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #elif defined(HS)
-            Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
-        #endif
+        // #if (defined(RH) + defined(CK) + defined(HS)) == 0 || (defined(RH) + defined(CK) + defined(HS)) > 1
+        //     std::unordered_map<int32_t, std::vector<size_t>> hash_table;
+        // #elif defined(RH)
+        //     RobinHood::RobinHoodHT<int32_t, std::vector<size_t>, HashClass::TinyHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #elif defined(CK)
+        //     Cuckoo::CuckooHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>, HashClass::FastHash<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #elif defined(HS)
+        //     Hopschotch::HopschotchHT<int32_t, std::vector<size_t>, HashClass::Hasher<int32_t>> hash_table((build_left) ? left.num_rows() : right.num_rows());
+        // #endif
 
         ExecuteResult& first = (build_left) ? left : right;
         ExecuteResult& second = (build_left) ? right : left;
@@ -453,31 +446,23 @@ struct RootJoinAlgorithm {
         size_t first_rows  = first.cols.empty() ? 0 : first.cols[0].size();
         size_t second_rows = second.cols.empty() ? 0 : second.cols[0].size();
 
-        for (size_t idx = 0; idx < first_rows; idx++) {
-            const value_t& val = first.cols[first_col].get(idx);
-            if (val.is_int32()) {
-                const int32_t key = val.get_int32();
-                if (auto itr = hash_table.find(key); itr == hash_table.end()) {
-                    hash_table.emplace(key, std::vector<size_t>(1, idx));
-                } else {
-                    itr->second.push_back(idx);
-                }
-            } else if (!val.is_none()) {
-                throw std::runtime_error("wrong type of field");
-            }
-        }
+        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
 
         size_t left_input_cols = left.cols.size();
         ColumnBuilder colBuilder(output_attrs, plan, left_input_cols);
 
+        UnchainedHashTable::Tuple *start, *end, *cur;
         for (size_t idx = 0; idx < second_rows; idx++) {
             const value_t& val = second.cols[second_col].get(idx);
             if (val.is_int32()) {
                 const int32_t key = val.get_int32();
-                if (auto itr = hash_table.find(key); itr != hash_table.end()) {
-                    for (auto first_idx: itr->second) {
-                        auto& left_idx  = build_left ? first_idx : idx;
-                        auto& right_idx = build_left ? idx : first_idx;
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key)
+                            continue;
+
+                        size_t left_idx  = build_left ? cur->record : idx;
+                        size_t right_idx = build_left ? idx : cur->record;  
                         colBuilder.append(left, right, left_idx, right_idx);
                     }
                 }
@@ -621,10 +606,9 @@ ColumnarTable execute_root_impl(const Plan& plan, size_t node_idx) {
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     namespace views = ranges::views;
+    UnchainedHashTable::init_tags();
     auto ret        = execute_root_impl(plan, plan.root);
-    auto ret_types  = plan.nodes[plan.root].output_attrs
-                   | views::transform([](const auto& v) { return std::get<1>(v); })
-                   | ranges::to<std::vector<DataType>>();
+
     return ret; 
 }
 
