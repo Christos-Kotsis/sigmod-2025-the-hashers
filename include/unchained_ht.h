@@ -4,13 +4,14 @@
 #include <plan.h>
 #include <table.h>
 #include <inner_column.h>
+#include "IntermediateColumnBuilder.h"
 
 #include <zlib.h>
 
 namespace UnchainedHashTable {
 
 uint16_t* tags; // Precalculated 4 bit Bloom filter tags
-void init_tags(void) {
+inline void init_tags(void) {
     tags = new uint16_t[1 << 11]();
     // precalculate the tags array 
     // initialize the first 1820 entries
@@ -48,13 +49,13 @@ struct UnchainedHashTableHT {
     size_t dir_size;
     size_t adj_size;
 
-    UnchainedHashTableHT(my_column_store& table, size_t join_column) {
+    UnchainedHashTableHT(MyColumnarTable& table, size_t join_column) {
         uint16_t tag;
         uint32_t key; 
         uint64_t hash, slot;
         value_t val_key;
         Tuple* target;
-        size_t num_tuples = table.num_rows();
+        size_t num_tuples = table.num_rows;
     
         // compute the smallest power-of-two directory size (>= num_tuples * 2)
         // and adjust 'shift' accordingly as the size grows
@@ -72,7 +73,7 @@ struct UnchainedHashTableHT {
         // first pass -- set up the bloom filters and counters
         size_t null_counter = 0;
         for (size_t i = 0; i < num_tuples; i++) {
-            val_key = table.cols[join_column].get(i);
+            val_key = table.get_at(i, join_column);
             if (val_key.is_none()) {
                 null_counter++;
                 continue;
@@ -99,8 +100,8 @@ struct UnchainedHashTableHT {
         }
 
         // second pass -- fill the adjacency array 
-        for (size_t i = 0; i < table.num_rows(); i++) {
-            val_key = table.cols[join_column].get(i);
+        for (size_t i = 0; i < num_tuples; i++) {
+            val_key = table.get_at(i, join_column);
             if (val_key.is_none()) {
                 null_counter++;
                 continue;

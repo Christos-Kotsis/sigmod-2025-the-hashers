@@ -1,9 +1,89 @@
 #pragma once
 #include <vector>
-#include <tuple>
 #include <cstddef>
 
 #include "myTypes.h"
+#include "plan.h"
+
+/* 
+Intermediate results are stored in a column-store layout, 
+with value_t values organized in pages of 8KB providing better cache locality.
+*/
+const int values_per_page{PAGE_SIZE / sizeof(value_t)};
+
+struct alignas(value_t) MyPage {
+    std::byte data[PAGE_SIZE];
+};
+
+struct Column_t {
+    std::vector<MyPage*> pages;
+    
+    Column_t() = default;
+
+    Column_t(size_t num_pages) {
+        pages.reserve(num_pages);
+        for (size_t i = 0; i < num_pages; i++) {
+            auto ret = new MyPage;
+            pages.push_back(ret);
+        }
+    }
+
+    ~Column_t() {
+        for (auto p : pages)
+            delete p;
+    }
+
+    void set_at(size_t idx, value_t val) {
+        if (pages.size() * values_per_page <= idx)
+            add_new_page();
+        size_t page_id = idx / values_per_page;
+        size_t offset  = idx % values_per_page;
+        auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
+        base[offset] = val;
+    }
+
+    value_t get_at(size_t idx) {
+        size_t page_id = idx / values_per_page;
+        size_t offset  = idx % values_per_page;
+        auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
+        return base[offset];
+    }
+
+    void add_new_page(void) {
+        auto ret = new MyPage;
+        pages.push_back(ret);
+    }
+};
+
+struct MyColumnarTable {
+    size_t              num_rows{0};
+    std::vector<Column_t> columns;
+
+    MyColumnarTable(size_t num_rows, size_t num_columns)
+    :   num_rows(num_rows) {
+        size_t pages_per_column = num_rows / values_per_page + (num_rows % values_per_page != 0); 
+
+        columns.reserve(num_columns);
+        for (size_t i = 0; i < num_columns; i++)
+            columns.emplace_back(pages_per_column);
+    }
+
+    MyColumnarTable(size_t num_columns) {
+        columns.reserve(num_columns);
+        for (size_t i = 0; i < num_columns; i++)    
+            columns.push_back(Column_t());
+    }
+
+    void set_at(size_t idx, size_t column, value_t val) {
+        if (idx >= num_rows)
+            num_rows++;
+        columns[column].set_at(idx, val);
+    }
+
+    value_t get_at(size_t idx, size_t column) {
+        return columns[column].get_at(idx);
+    }
+};
 
 inline bool get_bitmap(const uint8_t* bitmap, uint16_t idx) {
     auto byte_idx = idx / 8;
@@ -252,11 +332,10 @@ struct ColumnBuilder {
     std::vector<ColumnINT32>     int32_cols;
     std::vector<ColumnVarchar>   varchar_cols;
     size_t                       total_rows = 0;
-    size_t left_input_cols = 0;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
 
-    ColumnBuilder(const std::vector<std::tuple<size_t, DataType>>& attrs,const Plan& plan,size_t left_input_cols_ = 0) 
-                : output_attrs(attrs), left_input_cols(left_input_cols_){
+    ColumnBuilder(const std::vector<std::tuple<size_t, DataType>>& attrs,const Plan& plan) 
+                : output_attrs(attrs) {
         
         table.num_rows = 0;
         table.columns.reserve(output_attrs.size());
@@ -284,12 +363,13 @@ struct ColumnBuilder {
         }
     }
 
-    void append(const my_column_store& left, const my_column_store& right, size_t left_row, size_t right_row) {
+    void append(MyColumnarTable& left, MyColumnarTable& right, size_t left_row, size_t right_row) {
         
+        int left_input_cols = left.columns.size();
         for (size_t idx = 0; idx < output_attrs.size(); ++idx) {
             const auto& [col_idx, type] = output_attrs[idx];
             bool from_left = col_idx < left_input_cols;
-            value_t value = from_left ? left.cols[col_idx].get(left_row) : right.cols[col_idx - left_input_cols].get(right_row);
+            value_t value = from_left ? left.get_at(left_row, col_idx) : right.get_at(right_row, col_idx - left_input_cols);
             auto& binding = bindings[idx];
 
             switch (binding.type) {
@@ -315,49 +395,5 @@ struct ColumnBuilder {
 
         table.num_rows = total_rows;
         return std::move(table);
-    }
-};
-
-struct IntermediateColumnBuilder {
-
-    struct IntermediateColBinding {
-        bool  from_left;    
-        size_t col_index;
-    };
-
-    my_column_store output;
-    std::vector<IntermediateColBinding> bindings;
-    size_t total_rows = 0;
-
-    IntermediateColumnBuilder(const std::vector<std::tuple<size_t, DataType>>& output_attrs,size_t left_num_cols,size_t right_num_cols){
-        output.cols.reserve(output_attrs.size());
-
-        for (auto& [_, type] : output_attrs) {
-            output.cols.emplace_back(column_t{});
-        }
-
-        bindings.reserve(output_attrs.size());
-        for (size_t i = 0; i < output_attrs.size(); i++) {
-            auto [idx, type] = output_attrs[i];
-            if (idx < left_num_cols) {
-                bindings.push_back({true, idx});
-            } else {
-                bindings.push_back({false, idx - left_num_cols});
-            }
-        }
-    }
-
-    void append(const my_column_store& left, const my_column_store& right, size_t left_row_idx, size_t right_row_idx) {
-        for (size_t out_col = 0; out_col < bindings.size(); out_col++) {
-            const auto& binding = bindings[out_col];
-            value_t value = binding.from_left ? left.cols[binding.col_index].get(left_row_idx) 
-                                              : right.cols[binding.col_index].get(right_row_idx);
-            output.cols[out_col].append(value);
-        }
-        total_rows++;
-    }
-
-    my_column_store finalize() {
-        return std::move(output);
     }
 };
