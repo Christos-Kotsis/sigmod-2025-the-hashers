@@ -5,37 +5,42 @@
 
 #include "hash_class.h"
 #include "myTypes.h"
-#include "IntermediateColumnBuilder.h"
+#include "columnBuilder.h"
 #include "unchained_ht.h"
 
 namespace Contest {
 
-MyColumnarTable execute_intermediate_impl(const Plan& plan, size_t node_idx);
+template<typename ResultType>
+ResultType execute_impl(const Plan& plan, size_t node_idx);
 
+template<typename ResultType>
 struct JoinAlgorithm {
     bool                                             build_left;
     MyColumnarTable&                                 left;
     MyColumnarTable&                                 right;
-    MyColumnarTable&                                 results;
+    ResultType&                                      results;
+    const Plan&                                      plan;
     size_t                                           left_col, right_col;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
+    ColumnBuilder*                                   builder;   
 
-    auto run() {
-        MyColumnarTable& first = (build_left) ? left : right;
+    void run() {
+        MyColumnarTable& first  = (build_left) ? left : right;
         MyColumnarTable& second = (build_left) ? right : left;
-        size_t first_col = (build_left) ? left_col : right_col;
-        size_t second_col = (build_left) ? right_col : left_col;
-        auto& my_left = (build_left) ? first : second;
+        size_t first_col        = (build_left) ? left_col : right_col;
+        size_t second_col       = (build_left) ? right_col : left_col;
+
+        auto& my_left  = (build_left) ? first : second;
         auto& my_right = (build_left) ? second : first;
 
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
         UnchainedHashTable::Tuple *start, *end, *cur;
 
-        size_t left_idx, right_idx, col, result_row = 0;
+        size_t left_idx, right_idx, result_row = 0;
         for (size_t idx = 0; idx < second.num_rows; idx++) {
-            value_t val = second.get_at(idx, second_col);
+            const value_t& val = second.get_at(idx, second_col);
             if (val.is_int32()) {
-                int32_t key = val.get_int32();
+                const int32_t key = val.get_int32();
                 if (hash_table.lookup(key, &start, &end)) {
                     for (cur = start; cur != end; cur++) {
                         if (cur->key != key) 
@@ -43,112 +48,47 @@ struct JoinAlgorithm {
 
                         left_idx  = build_left ? cur->record : idx;
                         right_idx = build_left ? idx : cur->record;  
-                        col = 0;
-                        for (auto [col_idx, _]: output_attrs) {
-                            if (col_idx < my_left.columns.size())
-                                results.set_at(result_row, col, my_left.get_at(left_idx, col_idx));
-                            else
-                                results.set_at(result_row, col, my_right.get_at(right_idx, col_idx - my_left.columns.size()));
-                            col++;
+                        
+                        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
+                            size_t col = 0;
+                            for (auto [col_idx, _]: output_attrs) {
+                                if (col_idx < my_left.columns.size())
+                                    results.set_at(result_row, col, my_left.get_at(left_idx, col_idx));
+                                else
+                                    results.set_at(result_row, col, my_right.get_at(right_idx, col_idx - my_left.columns.size()));
+                                col++;
+                            }
+                            result_row++;
+                        } else { // ColumnarTable
+                            builder->append(left, right, left_idx, right_idx);
                         }
-                        result_row++;
                     }
                 }
             } else if (!val.is_none()) {
                 throw std::runtime_error("wrong type of field");
             }
         }
+        if constexpr (std::is_same_v<ResultType, ColumnarTable>)
+            results = builder->finalize(); 
     }
 };
 
-MyColumnarTable execute_hash_join(const Plan&          plan,
+template<typename ResultType>
+ResultType execute_hash_join(const Plan&             plan,
     const JoinNode&                                  join,
     const std::vector<std::tuple<size_t, DataType>>& output_attrs) {
 
     auto                           left_idx    = join.left;
     auto                           right_idx   = join.right;
     
-    auto&                          left_node   = plan.nodes[left_idx];
-    auto&                          right_node  = plan.nodes[right_idx];
-    
-    auto&                          left_types  = left_node.output_attrs;
-    auto&                          right_types = right_node.output_attrs;
-    
-    auto                           left        = execute_intermediate_impl(plan, left_idx);
-    auto                           right       = execute_intermediate_impl(plan, right_idx);
+    auto                           left        = execute_impl<MyColumnarTable>(plan, left_idx);
+    auto                           right       = execute_impl<MyColumnarTable>(plan, right_idx);
 
-    MyColumnarTable results = MyColumnarTable(output_attrs.size());
-    JoinAlgorithm join_algorithm{.build_left = join.build_left,
-        .left                                = left,
-        .right                               = right,
-        .results                             = results,
-        .left_col                            = join.left_attr,
-        .right_col                           = join.right_attr,
-        .output_attrs                        = output_attrs};
+    ResultType results;
 
-    join_algorithm.run();
-    return results;
-}
+    using join_algorithm = JoinAlgorithm<ResultType>;
 
-struct RootJoinAlgorithm {
-    bool                                             build_left;
-    MyColumnarTable&                                 left;
-    MyColumnarTable&                                 right;
-    ColumnarTable&                                   results; 
-    const Plan&                                      plan;
-    size_t                                           left_col, right_col;
-    const std::vector<std::tuple<size_t, DataType>>& output_attrs;
-
-    auto run() {
-        MyColumnarTable& first = (build_left) ? left : right;
-        MyColumnarTable& second = (build_left) ? right : left;
-        size_t first_col = (build_left) ? left_col : right_col;
-        size_t second_col = (build_left) ? right_col : left_col;
-
-        ColumnBuilder colBuilder(output_attrs, plan);
-        
-        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
-        UnchainedHashTable::Tuple *start, *end, *cur;
-
-        size_t left_idx, right_idx;
-        for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = second.get_at(idx, second_col);
-            if (val.is_int32()) {
-                const int32_t key = val.get_int32();                
-                if (hash_table.lookup(key, &start, &end)) {
-                    for (cur = start; cur != end; cur++) {
-                        if (cur->key != key)
-                            continue;
-
-                        left_idx  = build_left ? cur->record : idx;
-                        right_idx = build_left ? idx : cur->record;  
-                        colBuilder.append(left, right, left_idx, right_idx);
-                    }
-                }
-            } else if (!val.is_none()) {
-                throw std::runtime_error("wrong type of field");
-            }
-        }
-        results = colBuilder.finalize(); 
-    }
-};
-
-ColumnarTable execute_root_hash_join(const Plan&     plan, 
-    const JoinNode&                                  join,
-    const std::vector<std::tuple<size_t, DataType>>& output_attrs) {
-
-    auto                           left_idx    = join.left;
-    auto                           right_idx   = join.right;
-    
-    auto&                          left_node   = plan.nodes[left_idx];
-    auto&                          right_node  = plan.nodes[right_idx];
-    
-    auto                           left        = execute_intermediate_impl(plan, left_idx);
-    auto                           right       = execute_intermediate_impl(plan, right_idx);
-
-    ColumnarTable results; 
-
-    RootJoinAlgorithm root_join_algorithm{.build_left = join.build_left,
+    join_algorithm join_alg{.build_left      = join.build_left,
         .left                                = left,
         .right                               = right,
         .results                             = results,
@@ -157,11 +97,20 @@ ColumnarTable execute_root_hash_join(const Plan&     plan,
         .right_col                           = join.right_attr,
         .output_attrs                        = output_attrs};
 
-    root_join_algorithm.run();
+    if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
+        results = MyColumnarTable(output_attrs.size());
+        join_alg.builder = nullptr;
+        join_alg.run();
+    } else {
+        ColumnBuilder builder(output_attrs, plan);
+        join_alg.builder = &builder;
+        join_alg.run();
+    }
+    
     return results;
 }
 
-MyColumnarTable execute_scan(const Plan&               plan,
+MyColumnarTable execute_scan(const Plan&             plan,
     const ScanNode&                                  scan,
     const std::vector<std::tuple<size_t, DataType>>& output_attrs) {
 
@@ -237,33 +186,31 @@ MyColumnarTable execute_scan(const Plan&               plan,
     return results;
 }
 
-MyColumnarTable execute_intermediate_impl(const Plan& plan, size_t node_idx) {
+template<typename ResultType>
+ResultType execute_impl(const Plan& plan, size_t node_idx) {
     auto& node = plan.nodes[node_idx];
-    return std::visit(
-        [&](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, JoinNode>) {
-                return execute_hash_join(plan, value, node.output_attrs); 
-            } else {
-                return execute_scan(plan, value, node.output_attrs);
-            }
-        },
-        node.data);
-}
-
-ColumnarTable execute_root_impl(const Plan& plan, size_t node_idx) { 
-    auto& node = plan.nodes[node_idx];
-    try {
+    
+    if constexpr (std::is_same_v<ResultType, ColumnarTable>) {
         const JoinNode& join = std::get<JoinNode>(node.data);
-        return execute_root_hash_join(plan, join, node.output_attrs); 
-    } catch (const std::bad_variant_access&) {
-        throw std::runtime_error("Expected JoinNode, but variant holds a different type");
+        return execute_hash_join<ColumnarTable>(plan, join, node.output_attrs);
+    } else {    // MyColumnarTable
+        return std::visit(
+            [&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, JoinNode>) 
+                    return execute_hash_join<MyColumnarTable>(plan, value, node.output_attrs); 
+                else 
+                    return execute_scan(plan, value, node.output_attrs);
+            },
+            node.data);
     }
 }
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
-    auto ret        = execute_root_impl(plan, plan.root);
+    auto ret = execute_impl<ColumnarTable>(plan, plan.root);
+    UnchainedHashTable::free_tags();
+
     return ret; 
 }
 

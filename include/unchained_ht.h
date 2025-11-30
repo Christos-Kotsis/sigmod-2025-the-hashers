@@ -4,9 +4,9 @@
 #include <plan.h>
 #include <table.h>
 #include <inner_column.h>
-#include "IntermediateColumnBuilder.h"
+#include "columnBuilder.h"
 
-#include <zlib.h>
+#include <zlib.h> 
 
 namespace UnchainedHashTable {
 
@@ -32,6 +32,10 @@ inline void init_tags(void) {
     for (; i < 2048; i++) {
         tags[i] = tags[rand() % 1820];
     }
+}
+
+inline void free_tags(void) {
+    delete[] tags;
 }
 
 struct Tuple { 
@@ -117,8 +121,8 @@ struct UnchainedHashTableHT {
     }
 
     ~UnchainedHashTableHT() {
-        // delete[] adjacency_array;
-        // delete[] directory_base;
+        delete[] adjacency_array;
+        delete[] directory_base;
     }
 
     // false -> it’s definitely not included
