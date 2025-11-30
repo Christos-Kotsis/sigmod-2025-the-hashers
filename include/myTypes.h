@@ -13,12 +13,12 @@ struct value_t {
 private:
 
     uint64_t data;
-    static constexpr uint64_t TYPE_NONE = 0ull;
-    static constexpr uint64_t TYPE_INT = 1ull;
-    static constexpr uint64_t TYPE_VARCHAR = 2ull;
+    static constexpr uint64_t TYPE_NONE = 0;
+    static constexpr uint64_t TYPE_INT = 1;
+    static constexpr uint64_t TYPE_VARCHAR = 2;
     static constexpr uint64_t TYPE_SHIFT = 62;
-    static constexpr uint64_t PAYLOAD_MASK = (1ull << TYPE_SHIFT) - 1ull;
-    static constexpr uint64_t OFFSET_MASK = (1ull << 14) - 1ull;
+    static constexpr uint64_t PAYLOAD_MASK = (1ull << TYPE_SHIFT) - 1;
+    static constexpr uint64_t OFFSET_MASK = (1 << 14) - 1;
 
 public:
         

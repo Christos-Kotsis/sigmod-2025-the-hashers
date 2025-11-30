@@ -59,6 +59,8 @@ struct MyColumnarTable {
     size_t              num_rows{0};
     std::vector<Column_t> columns;
 
+    MyColumnarTable() = default;
+
     MyColumnarTable(size_t num_rows, size_t num_columns)
     :   num_rows(num_rows) {
         size_t pages_per_column = num_rows / values_per_page + (num_rows % values_per_page != 0); 
