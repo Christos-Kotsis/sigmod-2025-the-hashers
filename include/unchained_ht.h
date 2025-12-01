@@ -10,7 +10,7 @@
 
 namespace UnchainedHashTable {
 
-uint16_t* tags; // Precalculated 4 bit Bloom filter tags
+inline uint16_t* tags = nullptr; // Precalculated 4 bit Bloom filter tags
 inline void init_tags(void) {
     tags = new uint16_t[1 << 11]();
     // precalculate the tags array 
