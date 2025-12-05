@@ -5,6 +5,8 @@ RH_EXEC="./build/unit_tests_RH"
 CK_EXEC="./build/unit_tests_CK"
 HS_EXEC="./build/unit_tests_HS"
 UC_EXEC="./build/unit_tests_UC"
+CB_EXEC="./build/unit_tests_ColumnBuilder"
+MC_EXEC="./build/unit_tests_MyColumnar"
 
 run_RH() {
     echo ">>> Building unit_tests_RH"
@@ -34,15 +36,31 @@ run_UC() {
     "$UC_EXEC"
 }
 
+run_CB() {
+    echo ">>> Building unit_tests_ColumnBuilder"
+    cmake --build build -- -j $(nproc) unit_tests_ColumnBuilder || exit 1
+    echo ">>> Running unit_tests_ColumnBuilder"
+    "$CB_EXEC"
+}
+
+run_MC() {
+    echo ">>> Building unit_tests_MyColumnar"
+    cmake --build build -- -j $(nproc) unit_tests_MyColumnar || exit 1
+    echo ">>> Running unit_tests_MyColumnar"
+    "$MC_EXEC"
+}
+
 run_ALL() {
     run_RH
     run_CK
     run_HS
     run_UC
+    run_CB
+    run_MC
 }
 
 usage() {
-    echo "Usage: $0 [RH | CK | HS | UC | ALL]"
+    echo "Usage: $0 [RH | CK | HS | UC | MC | CB | ALL]"
     exit 1
 }
 
@@ -65,6 +83,12 @@ case "$arg" in
         ;;
     UC)
         run_UC
+        ;;
+    CB)
+        run_CB
+        ;;
+    MC)
+        run_MC
         ;;
     ALL)
         run_ALL

@@ -32,6 +32,7 @@ struct JoinAlgorithm {
 
         auto& my_left  = (build_left) ? first : second;
         auto& my_right = (build_left) ? second : first;
+        size_t my_left_num_columns = my_left.columns.size();
 
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
         UnchainedHashTable::Tuple *start, *end, *cur;
@@ -52,10 +53,10 @@ struct JoinAlgorithm {
                         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
                             size_t col = 0;
                             for (auto [col_idx, _]: output_attrs) {
-                                if (col_idx < my_left.columns.size())
+                                if (col_idx < my_left_num_columns)
                                     results.set_at(result_row, col, my_left.get_at(left_idx, col_idx));
                                 else
-                                    results.set_at(result_row, col, my_right.get_at(right_idx, col_idx - my_left.columns.size()));
+                                    results.set_at(result_row, col, my_right.get_at(right_idx, col_idx - my_left_num_columns));
                                 col++;
                             }
                             result_row++;
@@ -84,30 +85,35 @@ ResultType execute_hash_join(const Plan&             plan,
     auto                           left        = execute_impl<MyColumnarTable>(plan, left_idx);
     auto                           right       = execute_impl<MyColumnarTable>(plan, right_idx);
 
-    ResultType results;
-
-    using join_algorithm = JoinAlgorithm<ResultType>;
-
-    join_algorithm join_alg{.build_left      = join.build_left,
-        .left                                = left,
-        .right                               = right,
-        .results                             = results,
-        .plan                                = plan,
-        .left_col                            = join.left_attr,
-        .right_col                           = join.right_attr,
-        .output_attrs                        = output_attrs};
-
+    bool build_left = left.num_rows < right.num_rows;
     if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
-        results = MyColumnarTable(output_attrs.size());
+        MyColumnarTable results = MyColumnarTable(output_attrs.size());
+        JoinAlgorithm<MyColumnarTable> join_alg{.build_left      = build_left,
+            .left                                = left,
+            .right                               = right,
+            .results                             = results,
+            .plan                                = plan,
+            .left_col                            = join.left_attr,
+            .right_col                           = join.right_attr,
+            .output_attrs                        = output_attrs};
         join_alg.builder = nullptr;
         join_alg.run();
+        return results;
     } else {
+        ColumnarTable results;
+        JoinAlgorithm<ColumnarTable> join_alg{.build_left      = build_left,
+            .left                                = left,
+            .right                               = right,
+            .results                             = results,
+            .plan                                = plan,
+            .left_col                            = join.left_attr,
+            .right_col                           = join.right_attr,
+            .output_attrs                        = output_attrs};
         ColumnBuilder builder(output_attrs, plan);
         join_alg.builder = &builder;
         join_alg.run();
+        return results;
     }
-    
-    return results;
 }
 
 MyColumnarTable execute_scan(const Plan&             plan,
