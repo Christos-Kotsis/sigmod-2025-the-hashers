@@ -13,7 +13,7 @@
 #include "columnBuilder.h"
 
 TEST_CASE("Empty", "[Empty]") {
-    SECTION("One Page INT21") {
+    SECTION("One Page INT32") {
         std::vector<std::tuple<size_t, DataType>> attrs;
         Plan plan;
         ColumnBuilder builder(attrs, plan);
@@ -26,7 +26,7 @@ TEST_CASE("Empty", "[Empty]") {
 }
 
 TEST_CASE("One Page", "[One Page]") {
-    SECTION("One Page INT21") {
+    SECTION("One Page INT32") {
         std::vector<std::tuple<size_t, DataType>> attrs;
         attrs.emplace_back(0, DataType::INT32);
         
@@ -121,7 +121,7 @@ TEST_CASE("One Page", "[One Page]") {
 }
 
 TEST_CASE("Multiple Pages", "[Multiple Pages]") {
-    SECTION("Multiple Pages INT21") {
+    SECTION("Multiple Pages INT32") {
         // [4] + [1984 * 4] + [ceil(1984/8) = 248]
         int ints_per_page = 1984;
         int bitmap_size_per_page = 248;

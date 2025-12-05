@@ -10,10 +10,11 @@ on:
 
 jobs:
   run_queries:
-    runs-on: ubuntu-latest
+    runs-on:
+      group: k23a
     strategy:
       matrix:
-        query: [RH, CK, HS]
+        query: [UC, MC, CB]
 
     name: ${{ matrix.query }} build & run
     steps:
