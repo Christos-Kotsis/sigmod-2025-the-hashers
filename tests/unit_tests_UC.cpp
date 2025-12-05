@@ -3,10 +3,11 @@
 
 #include "myTypes.h"
 #include "columnBuilder.h"
+#include <nmmintrin.h>
 
 uint64_t hash_func(uint32_t key) {
     uint64_t k = 0x8648DBDB ;
-    uint32_t crc = crc32(0, reinterpret_cast<const Bytef*>(&key), sizeof(key));
+    uint32_t crc = _mm_crc32_u32(0, key);
     return crc * ((k << 32) + 1);
 }
 
@@ -84,22 +85,22 @@ TEST_CASE("Construct", "[Construct]") {
     SECTION("Bloom filters check") {
 
         MyColumnarTable col_table(1);
-        uint64_t keys[3] = {0, 0, 0};
-        for (int i = 13; i < 16; i++) {
+        uint64_t key_hash_value[3] = {0, 0, 0};
+        for (int i = 0; i < 3; i++) {
             value_t val(i);
-            keys[i] = hash_func(val.get_int32());
-            col_table.set_at(i - 13, 0, val);
+            key_hash_value[i] = hash_func(val.get_int32());
+            col_table.set_at(i, 0, val);
         }      
 
         UnchainedHashTable::init_tags();
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
 
         // Checking if the bloom filters are correct
-        for (int i = 13; i < 16; i++) {
-            uint64_t dir_slot = keys[i] >> hash_table.shift;
+        for (int i = 0; i < 3; i++) {
+            uint64_t dir_slot = key_hash_value[i] >> hash_table.shift;
             uint64_t entry = hash_table.directory_array[dir_slot];
-
-            uint16_t slot = keys[i] >> (32 - 11);
+            uint32_t key_hash_suffix = key_hash_value[i];
+            uint16_t slot = key_hash_suffix >> (32 - 11);
             uint16_t tag = UnchainedHashTable::tags[slot];
             REQUIRE(!(tag & ~(uint16_t)entry));
         }   

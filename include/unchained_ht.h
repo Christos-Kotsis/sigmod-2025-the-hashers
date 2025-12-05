@@ -5,8 +5,7 @@
 #include <table.h>
 #include <inner_column.h>
 #include "columnBuilder.h"
-
-#include <zlib.h> 
+#include <nmmintrin.h>
 
 namespace UnchainedHashTable {
 
@@ -28,7 +27,7 @@ inline void init_tags(void) {
     }
 
     // initialize randomly the remaining entries
-    srand(time(nullptr));
+    srand(1);
     for (; i < 2048; i++) {
         tags[i] = tags[rand() % 1820];
     }
@@ -146,7 +145,7 @@ struct UnchainedHashTableHT {
 
     uint64_t hash_func(uint32_t key) {
         uint64_t k = 0x8648DBDB ;
-        uint32_t crc = crc32(0, reinterpret_cast<const Bytef*>(&key), sizeof(key));
+        uint32_t crc = _mm_crc32_u32(0, key);
         return crc * ((k << 32) + 1);
     }
 
