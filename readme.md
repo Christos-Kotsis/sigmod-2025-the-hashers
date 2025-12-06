@@ -1,4 +1,4 @@
-Ανάπτυξη λογισμικού για πληροφοριακά συστήματα Εργασία 1
+Ανάπτυξη λογισμικού για πληροφοριακά συστήματα Εργασία 2
 ===============================================================
 
 Authors
@@ -11,33 +11,27 @@ Authors
 Η εργασία υλοποιήθηκε ομαδικά με ίση συμμετοχή και συνεισφορά των μελών. 
 Τα κομμάτια κώδικα που έγραψε ο καθέ ενας αντιστοιχούν στα commits του στο repo.
 
-Οι υλοποιήσεις των hash tables που έχουμε φτιάξει, έχουν γινει με τέτοιο τρόπο ωστε να μην χρειαστεί καμία 
-αλλαγή στο `execute.cpp` και κατά βάση περιέχουν τις απολύτως απαραίτητες λειτουργίες για την ενσωμάτωση τους 
-στο join pipeline. 
-
 Compilation & Run
 ------------------
 
-Για την εκτέλεση όλων των αλγορίθμων έχουμε αλλάξει συγκεκριμένα σημεία του CMakeLists.txt. Επίσης έχουμε φτιάξει δύο bash scripts για την ευκολότερη εκτέλεση των queries με κάθε εναν απο τους αλγόριθμους καθώς και για τα unit tests.
+Για την εκτέλεση όλων των αλγορίθμων έχουμε αλλάξει συγκεκριμένα σημεία του CMakeLists.txt. Επίσης έχουμε φτιάξει δύο bash scripts για την ευκολότερη εκτέλεση των queries καθώς και για τα unit tests.
 
 Για την εκτέλεση του προγράμματος τρέξτε τις παρακάτω εντολές στον κατάλογο k23a-2025-d1-the-hashers:
 
-1) unordered map
+* Για τα queries: `./scripts/run_queries.sh`
 
-* Για τα queries: `./scripts/run_queries.sh BS`
-* Για τα tests:  -
+* Για τα tests:
 
-2) Robin Hood Hashing
+    1) unordered map: -
 
-* Για τα queries: `./scripts/run_queries.sh RH`
-* Για τα tests:  `./scripts/run_tests.sh RH`
+    2) Robin Hood Hashing: `./scripts/run_tests.sh RH`
 
-3) Cuckoo Hashing
+    3) Cuckoo Hashing: `./scripts/run_tests.sh CK`
 
-* Για τα queries: `./scripts/run_queries.sh CK`
-* Για τα tests:  `./scripts/run_tests.sh CK`
+    4) Hopschotch Hashing: `./scripts/run_tests.sh HS`
 
-4) Hopschotch Hashing
+    5) Unchained Hash Table: `./scripts/run_tests.sh UC`
 
-* Για τα queries: `./scripts/run_queries.sh HS`
-* Για τα tests:  `./scripts/run_tests.sh HS`
+    6) MyColumnarTable: `./scripts/run_tests.sh MC`
+
+    7) ColumnBuilder: `./scripts/run_tests.sh CB`
