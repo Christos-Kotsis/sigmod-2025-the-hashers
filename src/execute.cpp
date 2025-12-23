@@ -39,7 +39,7 @@ struct JoinAlgorithm {
 
         size_t left_idx, right_idx, result_row = 0;
         for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = second.get_at(idx, second_col);
+            const value_t& val = second.get_val(idx, second_col);
             if (val.is_int32()) {
                 const int32_t key = val.get_int32();
                 if (hash_table.lookup(key, &start, &end)) {
@@ -54,9 +54,9 @@ struct JoinAlgorithm {
                             size_t col = 0;
                             for (auto [col_idx, _]: output_attrs) {
                                 if (col_idx < my_left_num_columns)
-                                    results.set_at(result_row, col, my_left.get_at(left_idx, col_idx));
+                                    results.set_val(result_row, col, my_left.get_val(left_idx, col_idx));
                                 else
-                                    results.set_at(result_row, col, my_right.get_at(right_idx, col_idx - my_left_num_columns));
+                                    results.set_val(result_row, col, my_right.get_val(right_idx, col_idx - my_left_num_columns));
                                 col++;
                             }
                             result_row++;
@@ -87,7 +87,7 @@ ResultType execute_hash_join(const Plan&             plan,
 
     bool build_left = left.num_rows < right.num_rows;
     if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
-        MyColumnarTable results = MyColumnarTable(output_attrs.size());
+        MyColumnarTable results = MyColumnarTable(plan, output_attrs.size());
         JoinAlgorithm<MyColumnarTable> join_alg{.build_left      = build_left,
             .left                                = left,
             .right                               = right,
@@ -124,12 +124,36 @@ MyColumnarTable execute_scan(const Plan&             plan,
     auto&                          table    = plan.inputs[table_id];
 
     namespace views = ranges::views;
-    MyColumnarTable results(table.num_rows, output_attrs.size());
+    MyColumnarTable results(plan, output_attrs.size());
     
     auto task = [&](size_t begin, size_t end) {
         for (size_t column_idx = begin; column_idx < end; ++column_idx) {
             size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
             auto& column = table.columns[in_col_idx];
+
+
+            bool is_idx = true;
+            size_t sum_rows = 0;
+            if (column.type == DataType::INT32) { 
+                for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
+                    auto  num_rows   = *reinterpret_cast<uint16_t*>(page);
+                    auto  num_non_null   = *reinterpret_cast<uint16_t*>(page + sizeof(uint16_t)); 
+                    sum_rows += num_rows;
+                    if (num_rows != num_non_null) { 
+                        is_idx = false;
+                        break;
+                    }
+                } 
+            } else {
+                is_idx = false;
+            }
+
+            if (is_idx) {
+                results.num_rows = sum_rows;
+                results.set_idx(column_idx, table_id, in_col_idx);
+                continue;
+            }
+
 
             size_t row_idx = 0;
             uint16_t page_id = 0;
@@ -148,9 +172,9 @@ MyColumnarTable execute_scan(const Plan&             plan,
                             if (row_idx >= table.num_rows) {
                                 throw std::runtime_error("row_idx");
                             }
-                            results.set_at(row_idx, column_idx, value_t(value));
+                            results.set_val(row_idx, column_idx, value_t(value));
                         } else {
-                            results.set_at(row_idx, column_idx, value_t());
+                            results.set_val(row_idx, column_idx, value_t());
                         }
                         row_idx++;
                     }
@@ -162,7 +186,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
                         if (row_idx >= table.num_rows) {
                             throw std::runtime_error("row_idx");
                         }
-                        results.set_at(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
+                        results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
                         row_idx++;
                     } else if (!(num_rows == 0xfffe)) {
                         auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
@@ -171,9 +195,9 @@ MyColumnarTable execute_scan(const Plan&             plan,
                                 if (row_idx >= table.num_rows) {
                                     throw std::runtime_error("row_idx");
                                 }
-                                results.set_at(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
+                                results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
                             } else {
-                                results.set_at(row_idx, column_idx, value_t());
+                                results.set_val(row_idx, column_idx, value_t());
                             }
                             row_idx++;
                         }

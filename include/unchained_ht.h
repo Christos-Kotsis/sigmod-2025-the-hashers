@@ -76,7 +76,7 @@ struct UnchainedHashTableHT {
         // first pass -- set up the bloom filters and counters
         size_t null_counter = 0;
         for (size_t i = 0; i < num_tuples; i++) {
-            val_key = table.get_at(i, join_column);
+            val_key = table.get_val(i, join_column);
             if (val_key.is_none()) {
                 null_counter++;
                 continue;
@@ -104,7 +104,7 @@ struct UnchainedHashTableHT {
 
         // second pass -- fill the adjacency array 
         for (size_t i = 0; i < num_tuples; i++) {
-            val_key = table.get_at(i, join_column);
+            val_key = table.get_val(i, join_column);
             if (val_key.is_none()) {
                 null_counter++;
                 continue;

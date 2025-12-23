@@ -16,24 +16,26 @@ struct alignas(value_t) MyPage {
 };
 
 struct Column_t {
+    bool is_idx = false;
     std::vector<MyPage*> pages;
-    
+    size_t idx_table_id;
+    size_t idx_column_id;
+
     Column_t() = default;
 
-    Column_t(size_t num_pages) {
-        pages.reserve(num_pages);
-        for (size_t i = 0; i < num_pages; i++) {
-            auto ret = new MyPage;
-            pages.push_back(ret);
-        }
-    }
+    Column_t(size_t idx_table_id, size_t idx_column_id) 
+    :   idx_table_id(idx_table_id), 
+        idx_column_id(idx_column_id),
+        is_idx(true)
+    {}
 
     ~Column_t() {
-        for (auto p : pages)
-            delete p;
+        if (!is_idx)
+            for (auto p : pages)
+                delete p;
     }
 
-    void set_at(size_t idx, value_t val) {
+    void set_val(size_t idx, value_t val) {
         if (pages.size() * values_per_page <= idx)
             add_new_page();
         size_t page_id = idx / values_per_page;
@@ -42,49 +44,61 @@ struct Column_t {
         base[offset] = val;
     }
 
-    value_t get_at(size_t idx) {
-        size_t page_id = idx / values_per_page;
-        size_t offset  = idx % values_per_page;
-        auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
-        return base[offset];
+    value_t get_val(size_t idx, const Plan& plan) {
+        if (!is_idx) {
+            size_t page_id = idx / values_per_page;
+            size_t offset  = idx % values_per_page;
+            auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
+            return base[offset];
+        } else {
+            size_t page_idx = idx / 1984;
+            size_t page_offset = idx % 1984;
+            Page* p = plan.inputs[idx_table_id].columns[idx_column_id].pages[page_idx];
+            uint32_t* data = reinterpret_cast<uint32_t*>(p->data + 4);
+            uint32_t val = data[page_offset];
+            return value_t(val);
+        }
     }
-
+    
     void add_new_page(void) {
         auto ret = new MyPage;
         pages.push_back(ret);
     }
+
+    void set_idx(size_t idx_table_id, size_t idx_column_id) {
+        this->idx_table_id = idx_table_id;
+        this->idx_column_id = idx_column_id;
+        this->is_idx = true;
+    }    
 };
 
 struct MyColumnarTable {
     size_t              num_rows{0};
     std::vector<Column_t> columns;
+    const Plan& plan;
 
-    MyColumnarTable() = default;
-
-    MyColumnarTable(size_t num_rows, size_t num_columns)
-    :   num_rows(num_rows) {
-        size_t pages_per_column = num_rows / values_per_page + (num_rows % values_per_page != 0); 
-
+    MyColumnarTable(const Plan& plan, size_t num_columns) 
+    : plan(plan)
+    {
         columns.reserve(num_columns);
-        for (size_t i = 0; i < num_columns; i++)
-            columns.emplace_back(pages_per_column);
-    }
-
-    MyColumnarTable(size_t num_columns) {
-        columns.reserve(num_columns);
-        for (size_t i = 0; i < num_columns; i++)    
+        for (int i = 0; i < num_columns; i++)
             columns.push_back(Column_t());
     }
 
-    void set_at(size_t idx, size_t column, value_t val) {
+    void set_val(size_t idx, size_t column, value_t val) {
         if (idx >= num_rows)
             num_rows++;
-        columns[column].set_at(idx, val);
+        columns[column].set_val(idx, val);
     }
 
-    value_t get_at(size_t idx, size_t column) {
-        return columns[column].get_at(idx);
+    value_t get_val(size_t idx, size_t column) {
+        return columns[column].get_val(idx, plan);
     }
+
+    void set_idx(size_t column, size_t idx_table_id, size_t idx_column_id) {
+        columns[column].set_idx(idx_table_id, idx_column_id);
+    }
+    
 };
 
 inline bool get_bitmap(const uint8_t* bitmap, uint16_t idx) {
@@ -371,7 +385,7 @@ struct ColumnBuilder {
         for (size_t idx = 0; idx < output_attrs.size(); ++idx) {
             const auto& [col_idx, type] = output_attrs[idx];
             bool from_left = col_idx < left_input_cols;
-            value_t value = from_left ? left.get_at(left_row, col_idx) : right.get_at(right_row, col_idx - left_input_cols);
+            value_t value = from_left ? left.get_val(left_row, col_idx) : right.get_val(right_row, col_idx - left_input_cols);
             auto& binding = bindings[idx];
 
             switch (binding.type) {
