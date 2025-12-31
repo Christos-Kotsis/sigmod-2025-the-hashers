@@ -34,7 +34,7 @@ struct JoinAlgorithm {
         auto& my_right = (build_left) ? second : first;
         size_t my_left_num_columns = my_left.columns.size();
 
-        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col, 4);
         UnchainedHashTable::Tuple *start, *end, *cur;
 
         size_t left_idx, right_idx, result_row = 0;
@@ -47,8 +47,8 @@ struct JoinAlgorithm {
                         if (cur->key != key) 
                             continue;
 
-                        left_idx  = build_left ? cur->record : idx;
-                        right_idx = build_left ? idx : cur->record;  
+                        left_idx  = build_left ? cur->record - 1 : idx;
+                        right_idx = build_left ? idx : cur->record - 1;  
                         
                         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
                             size_t col = 0;
