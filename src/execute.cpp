@@ -22,57 +22,87 @@ struct JoinAlgorithm {
     const Plan&                                      plan;
     size_t                                           left_col, right_col;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
-    ColumnBuilder*                                   builder;   
+    ColumnBuilder*                                   builder;
+
+    struct Match {
+        size_t left_idx;
+        size_t right_idx;
+    };
 
     void run() {
-        MyColumnarTable& first  = (build_left) ? left : right;
-        MyColumnarTable& second = (build_left) ? right : left;
-        size_t first_col        = (build_left) ? left_col : right_col;
-        size_t second_col       = (build_left) ? right_col : left_col;
+        MyColumnarTable& first  = build_left ? left  : right;
+        MyColumnarTable& second = build_left ? right : left;
+        size_t first_col        = build_left ? left_col  : right_col;
+        size_t second_col       = build_left ? right_col : left_col;
 
-        auto& my_left  = (build_left) ? first : second;
-        auto& my_right = (build_left) ? second : first;
-        size_t my_left_num_columns = my_left.columns.size();
-
+        size_t left_num_columns = left.columns.size();
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
-        UnchainedHashTable::Tuple *start, *end, *cur;
 
-        size_t left_idx, right_idx, result_row = 0;
-        for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = second.get_val(idx, second_col);
-            if (val.is_int32()) {
-                const int32_t key = val.get_int32();
-                if (hash_table.lookup(key, &start, &end)) {
-                    for (cur = start; cur != end; cur++) {
-                        if (cur->key != key) 
-                            continue;
+        size_t num_threads = std::thread::hardware_concurrency();
+        size_t total_rows = second.num_rows;
+    
+        size_t chunk_size = total_rows / num_threads + 1;
 
-                        left_idx  = build_left ? cur->record - 1 : idx;
-                        right_idx = build_left ? idx : cur->record - 1;  
-                        
-                        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
-                            size_t col = 0;
-                            for (auto [col_idx, _]: output_attrs) {
-                                if (col_idx < my_left_num_columns)
-                                    results.set_val(result_row, col, my_left.get_val(left_idx, col_idx));
-                                else
-                                    results.set_val(result_row, col, my_right.get_val(right_idx, col_idx - my_left_num_columns));
-                                col++;
-                            }
-                            result_row++;
-                        } else { // ColumnarTable
-                            builder->append(left, right, left_idx, right_idx);
+        std::vector<std::vector<Match>> thread_matches(num_threads);
+        std::vector<std::thread> threads;
+
+        for (size_t t = 0; t < num_threads; t++) {
+            size_t start = t * chunk_size;
+            size_t end   = std::min(start + chunk_size, total_rows);
+
+            threads.emplace_back([&, start, end, t]() {
+                UnchainedHashTable::Tuple *range_start, *range_end, *cur;
+
+                for (size_t idx = start; idx < end; idx++) {
+                    const value_t& val = second.get_val(idx, second_col);
+                    if (!val.is_int32())
+                        continue;
+
+                    int32_t key = val.get_int32();
+
+                    if (hash_table.lookup(key, &range_start, &range_end)) {
+                        for (cur = range_start; cur != range_end; ++cur) {
+                            if (cur->key != key)
+                                continue;
+
+                            size_t left_idx  = build_left ? cur->record - 1 : idx;
+                            size_t right_idx = build_left ? idx : cur->record - 1;
+
+                            thread_matches[t].push_back({left_idx, right_idx});
                         }
                     }
                 }
-            } else if (!val.is_none()) {
-                throw std::runtime_error("wrong type of field");
-            }
+            });
         }
-        if constexpr (std::is_same_v<ResultType, ColumnarTable>)
-            results = builder->finalize(); 
+
+        for (auto& th : threads)
+            th.join();
+
+        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
+            size_t result_row = 0;
+            for (auto& vec : thread_matches) {
+                for (auto& m : vec) {
+                    size_t col = 0;
+                    for (auto [col_idx, _] : output_attrs) {
+                        if (col_idx < left_num_columns)
+                            results.set_val(result_row, col, left.get_val(m.left_idx, col_idx));
+                        else
+                            results.set_val(result_row, col, right.get_val(m.right_idx, col_idx - left_num_columns));
+                        col++;
+                    }
+                    result_row++;
+                }
+            }
+
+        } else {
+            for (auto& vec : thread_matches)
+                for (auto& m : vec) 
+                    builder->append(left, right, m.left_idx, m.right_idx);
+            results = builder->finalize();
+        }
     }
 };
+
 
 template<typename ResultType>
 ResultType execute_hash_join(const Plan&             plan,
