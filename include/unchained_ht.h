@@ -164,7 +164,8 @@ struct UnchainedHashTableHT {
     size_t dir_size;
     size_t adj_size;
 
-    UnchainedHashTableHT(MyColumnarTable& table, size_t join_column, int numPartitions)  {
+    UnchainedHashTableHT(MyColumnarTable& table, size_t join_column)  {
+        int numPartitions = 4;
         size_t num_tuples = table.num_rows;
     
         // compute the smallest power-of-two directory size (>= num_tuples * 2)
@@ -185,33 +186,37 @@ struct UnchainedHashTableHT {
         level3_info** l3_array = new level3_info*[numPartitions](); 
         level3_info* partition_info = new level3_info[numPartitions](); 
 
-        for (int i = 0; i < numPartitions; i++) {
-            mems_store[i] = new char[num_tuples * sizeof(Tuple) + numPartitions * SMALL_CHUNK_SIZE]();
-            count_store[i] = new size_t[numPartitions]();
-            l3_array[i] = new level3_info[numPartitions]();
+        std::vector<std::thread> threads;
+        int num_threads = numPartitions;
+        size_t chunk_size = (num_tuples + num_threads - 1) / num_threads;
+        for (size_t t = 0; t < num_threads; t++) {
+            threads.emplace_back([&, t]() {
+                char* my_mem = new char[num_tuples * sizeof(Tuple) + numPartitions * SMALL_CHUNK_SIZE]();
+        
+                level1_info l1(my_mem);
+                level2_info l2;
+                level3_info* l3 = new level3_info[numPartitions]();
+                size_t* counts = new size_t[numPartitions]();
+
+                size_t start = t * chunk_size;
+                size_t end = std::min(start + chunk_size, num_tuples);
+                for (size_t i = start; i < end; i++) {
+                    Tuple p;
+                    value_t val_key = table.get_val(i, join_column);
+                    if (val_key.is_none())
+                        continue;
+                    consume({val_key.get_int32(), i+1}, l1, l2, l3, counts, numPartitions);
+                }
+
+                mems_store[t] = my_mem;
+                count_store[t] = counts;
+                l3_array[t] = l3;
+
+            });
         }
 
-        #pragma omp parallel num_threads(numPartitions)
-        {
-            int tid = omp_get_thread_num();
-            char* my_mem = mems_store[tid];
-    
-            level1_info l1(my_mem);
-            level2_info l2;
-            level3_info* l3 = l3_array[tid]; 
-            size_t* counts = count_store[tid];
-        
-            #pragma omp for schedule(static)
-            for (size_t i = 0; i < num_tuples; i++) {
-                Tuple p;
-                value_t val_key = table.get_val(i, join_column);
-                if (val_key.is_none())
-                    continue;
-                p.key = val_key.get_int32();
-                p.record = i + 1;
-                consume(p, l1, l2, l3, counts, numPartitions);
-            }
-        }
+        for (auto& th : threads)
+            th.join();
 
         uint64_t* counts_per_partitions = new uint64_t[numPartitions]();
         uint64_t* prevCount = new uint64_t[numPartitions]();
@@ -245,60 +250,66 @@ struct UnchainedHashTableHT {
         adjacency_array = new Tuple[adj_size](); 
         directory_array[-1] = (uint64_t(adjacency_array)) << 16;
 
-        #pragma omp parallel for num_threads(numPartitions) schedule(static) 
-        for (uint64_t partition = 0; partition < numPartitions; partition++) {
-            level3_info& my_info = partition_info[partition];
+        threads.clear();
+        for (int t = 0; t < num_threads; t++) {
+            threads.emplace_back([&, t]() {
+                    int partition = t;
+                    level3_info& my_info = partition_info[partition];
+                    
+                    for (level3_info_node* current_node = my_info.list_head; current_node;
+                        current_node = current_node->next_node) {
+                            
+                        Tuple* arr = (Tuple*)current_node->my_chunk;
+                        for (size_t i = 0; i < SMALL_CHUNK_SIZE / sizeof(Tuple); i++) {
+                            if (!arr[i].record)
+                                break;
+
+                            uint32_t key = arr[i].key;
+                            uint64_t hash = hash_func(key);
+                            uint64_t slot = hash >> shift;
+
+                            directory_array[slot] += (sizeof(Tuple) << 16); 
+                            uint16_t tag = computeTag(hash);
+                            directory_array[slot] |= tag; // build the bloom filter
+                        }
+                    }
+
+                    uint64_t k = 64 - shift;
+                    uint64_t start = (partition << k) / numPartitions;
+                    uint64_t end = ((partition + 1) << k) / numPartitions;
             
-            for (level3_info_node* current_node = my_info.list_head; current_node;
-                current_node = current_node->next_node) {
-                    
-                Tuple* arr = (Tuple*)current_node->my_chunk;
-                for (size_t i = 0; i < SMALL_CHUNK_SIZE / sizeof(Tuple); i++) {
-                    if (!arr[i].record)
-                        break;
+                    uint64_t my_prev_count = prevCount[partition];
+                    uint64_t cur = (uint64_t)(&adjacency_array[my_prev_count]);
 
-                    uint32_t key = arr[i].key;
-                    uint64_t hash = hash_func(key);
-                    uint64_t slot = hash >> shift;
+                    for (uint64_t i = start; i < end; ++i) {
+                        uint64_t val = directory_array[i] >> 16;
+                        directory_array[i] = (cur << 16) | ((uint16_t)directory_array[i]);
+                        cur += val;
+                    }
 
-                    directory_array[slot] += (sizeof(Tuple) << 16); 
-                    uint16_t tag = computeTag(hash);
-                    directory_array[slot] |= tag; // build the bloom filter
-                }
-            }
+                    for (level3_info_node* current_node = my_info.list_head; current_node;
+                        current_node = current_node->next_node) {
+                        
+                        Tuple* arr = (Tuple*)current_node->my_chunk;
+                        for (size_t i = 0; i < SMALL_CHUNK_SIZE / sizeof(Tuple); i++) {
+                            if (!arr[i].record)
+                                break;
 
-            uint64_t k = 64 - shift;
-            uint64_t start = (partition << k) / numPartitions;
-            uint64_t end = ((partition + 1) << k) / numPartitions;
-    
-            uint64_t my_prev_count = prevCount[partition];
-            uint64_t cur = (uint64_t)(&adjacency_array[my_prev_count]);
-
-            for (uint64_t i = start; i < end; ++i) {
-                uint64_t val = directory_array[i] >> 16;
-                directory_array[i] = (cur << 16) | ((uint16_t)directory_array[i]);
-                cur += val;
-            }
-
-            for (level3_info_node* current_node = my_info.list_head; current_node;
-                current_node = current_node->next_node) {
-                
-                Tuple* arr = (Tuple*)current_node->my_chunk;
-                for (size_t i = 0; i < SMALL_CHUNK_SIZE / sizeof(Tuple); i++) {
-                    if (!arr[i].record)
-                        break;
-
-                    uint32_t key = arr[i].key;
-                    uint64_t hash = hash_func(key);
-                    uint64_t slot = hash >> shift;
-                    
-                    Tuple* target = (Tuple*)(directory_array[slot] >> 16);
-                    target->key = key;                 
-                    target->record = arr[i].record;
-                    directory_array[slot] += (sizeof(Tuple) << 16);
-                }
-            }
+                            uint32_t key = arr[i].key;
+                            uint64_t hash = hash_func(key);
+                            uint64_t slot = hash >> shift;
+                            
+                            Tuple* target = (Tuple*)(directory_array[slot] >> 16);
+                            target->key = key;                 
+                            target->record = arr[i].record;
+                            directory_array[slot] += (sizeof(Tuple) << 16);
+                        }
+                    }
+                });
         }
+
+        for (auto& th : threads)
+            th.join();
 
         for (int i = 0; i < numPartitions; i++) {
             delete[] mems_store[i];
