@@ -2,6 +2,7 @@
 #include <plan.h>
 #include <table.h>
 #include <inner_column.h>
+#include <atomic>
 
 #include "hash_class.h"
 #include "myTypes.h"
@@ -12,6 +13,11 @@ namespace Contest {
 
 template<typename ResultType>
 ResultType execute_impl(const Plan& plan, size_t node_idx);
+
+struct thread_work {
+    std::atomic<int> current_page; 
+    size_t end_page;
+};
 
 template<typename ResultType>
 struct JoinAlgorithm {
@@ -36,39 +42,77 @@ struct JoinAlgorithm {
         size_t second_col       = build_left ? right_col : left_col;
 
         size_t left_num_columns = left.columns.size();
+
+        if (first.num_rows == 0 || second.num_rows == 0) {
+            if constexpr(std::is_same_v<ResultType, ColumnarTable>)
+                results = builder->finalize();
+            return;
+        }
+
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
 
         size_t num_threads = std::thread::hardware_concurrency();
+        thread_work tw[num_threads];
+
         size_t total_rows = second.num_rows;
-    
-        size_t chunk_size = total_rows / num_threads + 1;
+        size_t total_pages = second.columns[second_col].total_pages(plan);
+        
+        size_t rows_per_page = (second.columns[second_col].is_idx) ? 1984 : PAGE_SIZE / sizeof(value_t);
+        size_t pages_per_thread = total_pages / num_threads + 1;
 
         std::vector<std::vector<Match>> thread_matches(num_threads);
         std::vector<std::thread> threads;
 
         for (size_t t = 0; t < num_threads; t++) {
-            size_t start = t * chunk_size;
-            size_t end   = std::min(start + chunk_size, total_rows);
+            tw[t].current_page =  t * pages_per_thread;
+            tw[t].end_page = std::min(tw[t].current_page + pages_per_thread, total_pages);
+        }
 
-            threads.emplace_back([&, start, end, t]() {
+        for (size_t t = 0; t < num_threads; t++) {
+            threads.emplace_back([&, t]() {
                 UnchainedHashTable::Tuple *range_start, *range_end, *cur;
+                size_t page_idx;
+                bool work_stealing_phase = false;
 
-                for (size_t idx = start; idx < end; idx++) {
-                    const value_t& val = second.get_val(idx, second_col);
-                    if (!val.is_int32())
-                        continue;
+                while (1) {
+                    if (!work_stealing_phase) {
+                        page_idx = tw[t].current_page.fetch_add(1);
+                        if (page_idx >= tw[t].end_page) {
+                            work_stealing_phase = true;
+                        }
+                    }
+                    
+                    if (work_stealing_phase) { // work-stealing phase
+                        int i;
+                        for (i = 0; i < num_threads; i++) {
+                            page_idx = tw[i].current_page.fetch_add(1);
+                            if (page_idx < tw[i].end_page)
+                                break;
+                        }
+                        if (i == num_threads)
+                            break;
+                    }
+                    
+                    size_t my_start = page_idx * rows_per_page;
+                    size_t my_end = std::min(my_start + rows_per_page, total_rows);
 
-                    int32_t key = val.get_int32();
+                    for (size_t idx = my_start; idx < my_end; idx++) {
+                        const value_t& val = second.get_val(idx, second_col);
+                        if (!val.is_int32())
+                            continue;
 
-                    if (hash_table.lookup(key, &range_start, &range_end)) {
-                        for (cur = range_start; cur != range_end; ++cur) {
-                            if (cur->key != key)
-                                continue;
+                        int32_t key = val.get_int32();
 
-                            size_t left_idx  = build_left ? cur->record - 1 : idx;
-                            size_t right_idx = build_left ? idx : cur->record - 1;
+                        if (hash_table.lookup(key, &range_start, &range_end)) {
+                            for (cur = range_start; cur != range_end; ++cur) {
+                                if (cur->key != key)
+                                    continue;
 
-                            thread_matches[t].push_back({left_idx, right_idx});
+                                size_t left_idx  = build_left ? cur->record - 1 : idx;
+                                size_t right_idx = build_left ? idx : cur->record - 1;
+
+                                thread_matches[t].push_back({left_idx, right_idx});
+                            }
                         }
                     }
                 }
