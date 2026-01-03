@@ -70,6 +70,11 @@ struct Column_t {
         this->idx_column_id = idx_column_id;
         this->is_idx = true;
     }    
+
+    size_t total_pages(const Plan& plan) {
+        return (is_idx) ? plan.inputs[idx_table_id].columns[idx_column_id].pages.size()
+                        : pages.size();
+    }
 };
 
 struct MyColumnarTable {
