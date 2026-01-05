@@ -35,9 +35,14 @@ struct JoinAlgorithm {
         size_t right_idx;
     };
 
+    struct alignas(64) ThreadMatches {
+        std::vector<Match> v;
+    };
+
     void run() {
         MyColumnarTable& first  = build_left ? left  : right;
         MyColumnarTable& second = build_left ? right : left;
+
         size_t first_col        = build_left ? left_col  : right_col;
         size_t second_col       = build_left ? right_col : left_col;
 
@@ -60,8 +65,13 @@ struct JoinAlgorithm {
         size_t rows_per_page = (second.columns[second_col].is_idx) ? 1984 : PAGE_SIZE / sizeof(value_t);
         size_t pages_per_thread = total_pages / num_threads + 1;
 
-        std::vector<std::vector<Match>> thread_matches(num_threads);
         std::vector<std::thread> threads;
+        
+        std::vector<ThreadMatches> thread_matches(num_threads);
+        thread_matches.resize(num_threads);
+        for (auto& row_vec : thread_matches)
+            row_vec.v.reserve(second.num_rows);
+        threads.reserve(num_threads);
 
         for (size_t t = 0; t < num_threads; t++) {
             tw[t].current_page =  t * pages_per_thread;
@@ -111,7 +121,7 @@ struct JoinAlgorithm {
                                 size_t left_idx  = build_left ? cur->record - 1 : idx;
                                 size_t right_idx = build_left ? idx : cur->record - 1;
 
-                                thread_matches[t].push_back({left_idx, right_idx});
+                                thread_matches[t].v.push_back({left_idx, right_idx});
                             }
                         }
                     }
@@ -125,7 +135,7 @@ struct JoinAlgorithm {
         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
             size_t result_row = 0;
             for (auto& vec : thread_matches) {
-                for (auto& m : vec) {
+                for (auto& m : vec.v) {
                     size_t col = 0;
                     for (auto [col_idx, _] : output_attrs) {
                         if (col_idx < left_num_columns)
@@ -140,7 +150,7 @@ struct JoinAlgorithm {
 
         } else {
             for (auto& vec : thread_matches)
-                for (auto& m : vec) 
+                for (auto& m : vec.v) 
                     builder->append(left, right, m.left_idx, m.right_idx);
             results = builder->finalize();
         }
@@ -204,8 +214,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
         for (size_t column_idx = begin; column_idx < end; ++column_idx) {
             size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
             auto& column = table.columns[in_col_idx];
-
-
+            
             bool is_idx = true;
             size_t sum_rows = 0;
             if (column.type == DataType::INT32) { 
@@ -218,16 +227,16 @@ MyColumnarTable execute_scan(const Plan&             plan,
                         break;
                     }
                 } 
+                if (is_idx) {
+                    results.num_rows = sum_rows;
+                    results.set_idx(column_idx, table_id, in_col_idx);
+                    continue;
+                }
             } else {
                 is_idx = false;
             }
-
-            if (is_idx) {
-                results.num_rows = sum_rows;
-                results.set_idx(column_idx, table_id, in_col_idx);
-                continue;
-            }
-
+        
+            results.reserve_pages(column_idx, table.num_rows);
 
             size_t row_idx = 0;
             uint16_t page_id = 0;
@@ -243,9 +252,6 @@ MyColumnarTable execute_scan(const Plan&             plan,
                     for (uint16_t i = 0; i < num_rows; ++i) {
                         if (get_bitmap(bitmap, i)) {
                             auto value = data_begin[data_idx++];
-                            if (row_idx >= table.num_rows) {
-                                throw std::runtime_error("row_idx");
-                            }
                             results.set_val(row_idx, column_idx, value_t(value));
                         } else {
                             results.set_val(row_idx, column_idx, value_t());
@@ -257,18 +263,12 @@ MyColumnarTable execute_scan(const Plan&             plan,
                 case DataType::VARCHAR: {
                     auto num_rows = *reinterpret_cast<uint16_t*>(page);
                     if (num_rows == 0xffff) {
-                        if (row_idx >= table.num_rows) {
-                            throw std::runtime_error("row_idx");
-                        }
                         results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
                         row_idx++;
                     } else if (!(num_rows == 0xfffe)) {
                         auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
                         for (uint16_t i = 0; i < num_rows; ++i) {
                             if (get_bitmap(bitmap, i)) {
-                                if (row_idx >= table.num_rows) {
-                                    throw std::runtime_error("row_idx");
-                                }
                                 results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
                             } else {
                                 results.set_val(row_idx, column_idx, value_t());
@@ -277,9 +277,6 @@ MyColumnarTable execute_scan(const Plan&             plan,
                         }
                     }
                     break;
-                }
-                default: {
-                    throw std::runtime_error("unsupported data type in scan");
                 }
                 }
                 page_id++;
@@ -314,7 +311,6 @@ ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
     auto ret = execute_impl<ColumnarTable>(plan, plan.root);
     UnchainedHashTable::free_tags();
-
     return ret; 
 }
 

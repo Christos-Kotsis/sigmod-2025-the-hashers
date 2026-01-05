@@ -1,3 +1,4 @@
+#pragma once
 #include "myTypes.h"
 #include <cstdint>
 #include <hardware.h>
@@ -39,17 +40,13 @@ inline void free_tags(void) {
     delete[] tags;
 }
 
-uint64_t hash_func(uint32_t key) {
-    return static_cast<uint64_t>(key) * 11400714819323198485ull;
-}
-
 struct Tuple { 
     uint32_t key;
     size_t record;
 };
 
 #define LARGE_CHUNK_SIZE 1 * 1024 * 1024 
-#define SMALL_CHUNK_SIZE 4 * 1024
+#define SMALL_CHUNK_SIZE 8 * 1024
 
 struct level1_info {    
     char* my_chunk;
@@ -140,20 +137,6 @@ struct level3_info {
     }
 };
 
-void consume(Tuple p, level1_info& level1, level2_info& level2, 
-            level3_info* level3, size_t* counts, size_t numPartitions) {
-    uint64_t tmp = std::log2(numPartitions), part;
-    part = (tmp) ? (hash_func(p.key) >> (64 - tmp)) : 0;
-    if (level3[part].freeSpace() < sizeof(Tuple)) {
-        if (level2.freeSpace() < SMALL_CHUNK_SIZE) 
-            level2.addSpace(level1.allocate_large_chunk());
-        level3[part].addSpace(level2.allocate_small_chunk());
-    }
-
-    *(Tuple*)(level3[part].allocate_tuple()) = p;
-    counts[part]++;
-}
-
 struct UnchainedHashTableHT {
     uint64_t* directory_base;   // the directory with pointers to the array of tuples
     uint64_t* directory_array;  // pointer into directory_base (directory_array = directory_base + 1)
@@ -163,6 +146,24 @@ struct UnchainedHashTableHT {
     uint8_t shift; 
     size_t dir_size;
     size_t adj_size;
+
+    uint64_t hash_func(uint32_t key) {
+        return static_cast<uint64_t>(key) * 11400714819323198485ull;
+    }
+
+    void consume(Tuple p, level1_info& level1, level2_info& level2, 
+            level3_info* level3, size_t* counts, size_t numPartitions) {
+        uint64_t tmp = std::log2(numPartitions), part;
+        part = (tmp) ? (hash_func(p.key) >> (64 - tmp)) : 0;
+        if (level3[part].freeSpace() < sizeof(Tuple)) {
+            if (level2.freeSpace() < SMALL_CHUNK_SIZE) 
+                level2.addSpace(level1.allocate_large_chunk());
+            level3[part].addSpace(level2.allocate_small_chunk());
+        }
+
+        *(Tuple*)(level3[part].allocate_tuple()) = p;
+        counts[part]++;
+    }
 
     UnchainedHashTableHT(MyColumnarTable& table, size_t join_column)  {
         int numPartitions = 4;
