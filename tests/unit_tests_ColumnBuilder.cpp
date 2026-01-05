@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "attribute.h"
 #include "statement.h"
-#include "unchained_ht.h"
 #include <cstddef>
 #include <cstring>
 #include <table.h>
@@ -44,12 +43,13 @@ TEST_CASE("One Page", "[One Page]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(3, 1);
-        result.set_at(0, 0, value_t(1));
-        result.set_at(1, 0, value_t(2));
-        result.set_at(2, 0, value_t(3));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 3);
+        result.set_val(0, 0, value_t(1));
+        result.set_val(1, 0, value_t(2));
+        result.set_val(2, 0, value_t(3));
 
         ColumnBuilder builder(attrs, plan);
             
@@ -89,12 +89,13 @@ TEST_CASE("One Page", "[One Page]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(3, 1);
-        result.set_at(0, 0, value_t(0, 0, 0, 1));
-        result.set_at(1, 0, value_t(0, 0, 0, 2));
-        result.set_at(2, 0, value_t(0, 0, 0, 3));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 3);
+        result.set_val(0, 0, value_t(0, 0, 0, 1));
+        result.set_val(1, 0, value_t(0, 0, 0, 2));
+        result.set_val(2, 0, value_t(0, 0, 0, 3));
 
         ColumnBuilder builder(attrs, plan);
 
@@ -143,11 +144,12 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(ints_to_insert, 1);
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, ints_to_insert);
         for (int i = 0; i < ints_to_insert; i++) 
-            result.set_at(i, 0, value_t(i));
+            result.set_val(i, 0, value_t(i));
         
         ColumnBuilder builder(attrs, plan);    
         for (int i = 0; i < ints_to_insert; i++) {
@@ -194,14 +196,15 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(chars_to_insert, 1);
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, chars_to_insert);
         for (int i = 0; i < chars_to_insert; i++) { 
             if (i < chars_per_page)
-                result.set_at(i, 0, value_t(0, 0, 0, i));
+                result.set_val(i, 0, value_t(0, 0, 0, i));
             else 
-                result.set_at(i, 0, value_t(0, 0, 1, i - chars_per_page));
+                result.set_val(i, 0, value_t(0, 0, 1, i - chars_per_page));
         }
         
         ColumnBuilder builder(attrs, plan);    
@@ -266,10 +269,11 @@ TEST_CASE("Long Strings", "[Long Strings]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(1, 1);
-        result.set_at(0, 0, value_t(0, 0, 0, 0));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 1);
+        result.set_val(0, 0, value_t(0, 0, 0, 0));
 
         ColumnBuilder builder(attrs, plan);
         builder.append(result, dummy_right, 0, 0);
