@@ -7,11 +7,22 @@
 #include "myTypes.h"
 #include "columnBuilder.h"
 #include "unchained_ht.h"
+#include <omp.h>
 
 namespace Contest {
 
 template<typename ResultType>
 ResultType execute_impl(const Plan& plan, size_t node_idx);
+
+struct match {
+    size_t left_index;
+    size_t right_index;
+};
+
+struct ThreadMatch {
+    std::vector<match> v;
+    char padding[16];
+};
 
 template<typename ResultType>
 struct JoinAlgorithm {
@@ -30,47 +41,66 @@ struct JoinAlgorithm {
         size_t first_col        = (build_left) ? left_col : right_col;
         size_t second_col       = (build_left) ? right_col : left_col;
 
-        auto& my_left  = (build_left) ? first : second;
-        auto& my_right = (build_left) ? second : first;
-        size_t my_left_num_columns = my_left.columns.size();
+        if (first.num_rows == 0 || second.num_rows == 0) {
+            if constexpr(std::is_same_v<ResultType, ColumnarTable>)
+                results = builder->finalize();
+            return;
+        }
 
+        int thread_count = std::thread::hardware_concurrency();
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
-        UnchainedHashTable::Tuple *start, *end, *cur;
 
-        size_t left_idx, right_idx, result_row = 0;
+        ThreadMatch thread_matches[thread_count];
+        for (int i = 0; i < thread_count; i++)
+            thread_matches[i].v.reserve(200);
+
+        #pragma omp parallel for num_threads(thread_count) schedule(static)
         for (size_t idx = 0; idx < second.num_rows; idx++) {
             const value_t& val = second.get_val(idx, second_col);
-            if (val.is_int32()) {
-                const int32_t key = val.get_int32();
-                if (hash_table.lookup(key, &start, &end)) {
-                    for (cur = start; cur != end; cur++) {
-                        if (cur->key != key) 
-                            continue;
+            if (val.is_none())
+                continue;
+            UnchainedHashTable::Tuple *start, *end, *cur;
+            int tid = omp_get_thread_num();
+            const int32_t key = val.get_int32();
+            if (hash_table.lookup(key, &start, &end)) {
+                for (cur = start; cur != end; cur++) {
+                    if (cur->key != key) 
+                        continue;
 
-                        left_idx  = build_left ? cur->record : idx;
-                        right_idx = build_left ? idx : cur->record;  
-                        
-                        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
-                            size_t col = 0;
-                            for (auto [col_idx, _]: output_attrs) {
-                                if (col_idx < my_left_num_columns)
-                                    results.set_val(result_row, col, my_left.get_val(left_idx, col_idx));
-                                else
-                                    results.set_val(result_row, col, my_right.get_val(right_idx, col_idx - my_left_num_columns));
-                                col++;
-                            }
-                            result_row++;
-                        } else { // ColumnarTable
-                            builder->append(left, right, left_idx, right_idx);
-                        }
-                    }
+                    size_t left_idx  = build_left ? cur->record : idx;
+                    size_t right_idx = build_left ? idx : cur->record;  
+                    
+                    thread_matches[tid].v.push_back({left_idx, right_idx});
                 }
-            } else if (!val.is_none()) {
-                throw std::runtime_error("wrong type of field");
             }
         }
-        if constexpr (std::is_same_v<ResultType, ColumnarTable>)
-            results = builder->finalize(); 
+
+        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { //// auto edw isws mporei na ginei parallel 
+            size_t left_num_columns = left.columns.size();
+            size_t size = output_attrs.size();
+
+            /* prepei na kanw to set_val thread safe */
+
+            // #pragma omp parallel for num_threads(thread_count) schedule(static)
+            for (size_t col = 0; col < size; col++) {
+                size_t col_idx = std::get<0>(output_attrs[col]);
+                size_t result_row = 0;
+                for (auto& vec : thread_matches) {
+                    for (auto& m : vec.v) {
+                        if (col_idx < left_num_columns)
+                            results.set_val(result_row, col, left.get_val(m.left_index, col_idx));
+                        else
+                            results.set_val(result_row, col, right.get_val(m.right_index, col_idx - left_num_columns));
+                        result_row++;
+                    }
+                }
+            }
+        } else {
+            for (auto& vec : thread_matches)
+                for (auto& m : vec.v) 
+                    builder->append(left, right, m.left_index, m.right_index);
+            results = builder->finalize();
+        }
     }
 };
 
@@ -126,93 +156,76 @@ MyColumnarTable execute_scan(const Plan&             plan,
     namespace views = ranges::views;
     MyColumnarTable results(plan, output_attrs.size());
     
-    auto task = [&](size_t begin, size_t end) {
-        for (size_t column_idx = begin; column_idx < end; ++column_idx) {
-            size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
-            auto& column = table.columns[in_col_idx];
+    #pragma omp parallel for schedule(static) num_threads(std::thread::hardware_concurrency())
+    for (size_t column_idx = 0; column_idx < output_attrs.size(); ++column_idx) {
+        size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
+        auto& column = table.columns[in_col_idx];
 
-
-            bool is_idx = true;
-            size_t sum_rows = 0;
-            if (column.type == DataType::INT32) { 
-                for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
-                    auto  num_rows   = *reinterpret_cast<uint16_t*>(page);
-                    auto  num_non_null   = *reinterpret_cast<uint16_t*>(page + sizeof(uint16_t)); 
-                    sum_rows += num_rows;
-                    if (num_rows != num_non_null) { 
-                        is_idx = false;
-                        break;
-                    }
-                } 
-            } else {
-                is_idx = false;
+        bool is_idx = true;
+        size_t sum_rows = 0;
+        if (column.type == DataType::INT32) { 
+            for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
+                auto  num_rows   = *reinterpret_cast<uint16_t*>(page);
+                auto  num_non_null   = *reinterpret_cast<uint16_t*>(page + sizeof(uint16_t)); 
+                sum_rows += num_rows;
+                if (num_rows != num_non_null) { 
+                    is_idx = false;
+                    break;
+                }
             }
-
             if (is_idx) {
                 results.num_rows = sum_rows;
                 results.set_idx(column_idx, table_id, in_col_idx);
                 continue;
             }
+        } else {
+            is_idx = false;
+        }
 
+        size_t row_idx = 0;
+        uint16_t page_id = 0;
 
-            size_t row_idx = 0;
-            uint16_t page_id = 0;
-
-            for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
-                switch (column.type) {
-                case DataType::INT32: {
-                    auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
-                    auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
-                    auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
-                    uint16_t data_idx = 0;
-
+        for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
+            switch (column.type) {
+            case DataType::INT32: {
+                auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
+                auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
+                auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
+                uint16_t data_idx = 0;
+            
+                for (uint16_t i = 0; i < num_rows; ++i) {
+                    if (get_bitmap(bitmap, i)) {
+                        auto value = data_begin[data_idx++];
+                        results.set_val(row_idx, column_idx, value_t(value));
+                    } else {
+                        results.set_val(row_idx, column_idx, value_t());
+                    }
+                    row_idx++;
+                }
+                break;
+            }
+            case DataType::VARCHAR: {
+                auto num_rows = *reinterpret_cast<uint16_t*>(page);
+                if (num_rows == 0xffff) {
+                    results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
+                    row_idx++;
+                } else if (!(num_rows == 0xfffe)) {
+                    auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
                     for (uint16_t i = 0; i < num_rows; ++i) {
                         if (get_bitmap(bitmap, i)) {
-                            auto value = data_begin[data_idx++];
-                            if (row_idx >= table.num_rows) {
-                                throw std::runtime_error("row_idx");
-                            }
-                            results.set_val(row_idx, column_idx, value_t(value));
+                            results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
                         } else {
                             results.set_val(row_idx, column_idx, value_t());
                         }
                         row_idx++;
                     }
-                    break;
                 }
-                case DataType::VARCHAR: {
-                    auto num_rows = *reinterpret_cast<uint16_t*>(page);
-                    if (num_rows == 0xffff) {
-                        if (row_idx >= table.num_rows) {
-                            throw std::runtime_error("row_idx");
-                        }
-                        results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
-                        row_idx++;
-                    } else if (!(num_rows == 0xfffe)) {
-                        auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
-                        for (uint16_t i = 0; i < num_rows; ++i) {
-                            if (get_bitmap(bitmap, i)) {
-                                if (row_idx >= table.num_rows) {
-                                    throw std::runtime_error("row_idx");
-                                }
-                                results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
-                            } else {
-                                results.set_val(row_idx, column_idx, value_t());
-                            }
-                            row_idx++;
-                        }
-                    }
-                    break;
-                }
-                default: {
-                    throw std::runtime_error("unsupported data type in scan");
-                }
-                }
-                page_id++;
+                break;
             }
+            }
+            page_id++;
         }
-    };
-    filter_tp.run(task, output_attrs.size());
+    }
     return results;
 }
 

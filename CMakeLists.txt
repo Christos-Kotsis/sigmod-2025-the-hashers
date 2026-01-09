@@ -110,6 +110,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(unit_tests_ColumnBuilder PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+find_package(OpenMP REQUIRED)
+
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_executable(build_cache ${SIGMODPC_SRC} tests/read_sql.cpp)
     target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
@@ -118,7 +120,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
 
     set(TARGET_NAME fast)
     add_executable(${TARGET_NAME} ${SIGMODPC_SRC} tests/read_sql.cpp)
-    target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser)
+    target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser OpenMP::OpenMP_CXX)
     target_include_directories(${TARGET_NAME} PRIVATE include)
 endif()
 
