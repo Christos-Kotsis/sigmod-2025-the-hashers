@@ -59,6 +59,8 @@ struct JoinAlgorithm {
             const value_t& val = second.get_val(idx, second_col);
             if (val.is_none())
                 continue;
+
+            size_t left_idx, right_idx;
             UnchainedHashTable::Tuple *start, *end, *cur;
             int tid = omp_get_thread_num();
             const int32_t key = val.get_int32();
@@ -66,10 +68,15 @@ struct JoinAlgorithm {
                 for (cur = start; cur != end; cur++) {
                     if (cur->key != key) 
                         continue;
+					
+                    if (build_left) {
+                        left_idx  = cur->record;
+                        right_idx = idx;
+                    } else {
+                        left_idx  = idx;
+                        right_idx = cur->record;
+                    }
 
-                    size_t left_idx  = build_left ? cur->record : idx;
-                    size_t right_idx = build_left ? idx : cur->record;  
-                    
                     thread_matches[tid].v.push_back({left_idx, right_idx});
                 }
             }
@@ -79,7 +86,7 @@ struct JoinAlgorithm {
         for (auto& vec: thread_matches)
             total_rows += vec.v.size();
 
-        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { //// auto edw isws mporei na ginei parallel 
+        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { 
             size_t left_num_columns = left.columns.size();
             size_t size = output_attrs.size();
 
@@ -172,6 +179,9 @@ MyColumnarTable execute_scan(const Plan&             plan,
     namespace views = ranges::views;
     MyColumnarTable results(plan, output_attrs.size());
 
+    value_t null_value_t = value_t();
+    results.num_rows = table.num_rows;
+
     #pragma omp parallel for schedule(static) num_threads(std::thread::hardware_concurrency())
     for (size_t column_idx = 0; column_idx < output_attrs.size(); ++column_idx) {
         size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
@@ -190,7 +200,6 @@ MyColumnarTable execute_scan(const Plan&             plan,
                 }
             }
             if (is_idx) {
-                results.num_rows = sum_rows;
                 results.set_idx(column_idx, table_id, in_col_idx);
                 continue;
             }
@@ -212,9 +221,9 @@ MyColumnarTable execute_scan(const Plan&             plan,
                 for (uint16_t i = 0; i < num_rows; ++i) {
                     if (get_bitmap(bitmap, i)) {
                         auto value = data_begin[data_idx++];
-                        results.set_val(row_idx, column_idx, value_t(value));
+                        results.columns[column_idx].set_val(row_idx, value_t(value));
                     } else {
-                        results.set_val(row_idx, column_idx, value_t());
+                        results.columns[column_idx].set_val(row_idx, null_value_t);
                     }
                     row_idx++;
                 }
@@ -229,9 +238,9 @@ MyColumnarTable execute_scan(const Plan&             plan,
                     auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
                     for (uint16_t i = 0; i < num_rows; ++i) {
                         if (get_bitmap(bitmap, i)) {
-                            results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
+                            results.columns[column_idx].set_val(row_idx, value_t(table_id, in_col_idx, page_id, i + 1));
                         } else {
-                            results.set_val(row_idx, column_idx, value_t());
+                            results.columns[column_idx].set_val(row_idx, null_value_t);
                         }
                         row_idx++;
                     }
