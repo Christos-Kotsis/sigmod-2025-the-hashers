@@ -92,9 +92,6 @@ struct JoinAlgorithm {
 
             results.num_rows = total_rows;
 
-            // struct timespec start, end;
-            // clock_gettime(CLOCK_MONOTONIC, &start);
-
             for (int i = 0; i < size; i++)
           		results.columns[i].reserve_pages(total_rows);
             
@@ -111,13 +108,7 @@ struct JoinAlgorithm {
                         result_row++;
                     }
                 }
-            }
-
-            // clock_gettime(CLOCK_MONOTONIC, &end);
-            // double time_taken = (end.tv_sec - start.tv_sec) * 1e3 + 
-            //                     (end.tv_nsec - start.tv_nsec) / 1e6;
-            // printf("Χρόνος: %f ms\n", time_taken); 
-        
+            }        
         } else {
             for (auto& vec : thread_matches)
                 for (auto& m : vec.v) 
