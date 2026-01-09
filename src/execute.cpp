@@ -19,9 +19,9 @@ struct match {
     size_t right_index;
 };
 
-struct ThreadMatch {
+struct alignas(64) ThreadMatch {
     std::vector<match> v;
-    char padding[16];
+    // char padding[16];
 };
 
 template<typename ResultType>
@@ -75,22 +75,26 @@ struct JoinAlgorithm {
             }
         }
 
+        size_t total_rows = 0;
+        for (auto& vec: thread_matches)
+            total_rows += vec.v.size();
+
         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { //// auto edw isws mporei na ginei parallel 
             size_t left_num_columns = left.columns.size();
             size_t size = output_attrs.size();
 
-            /* prepei na kanw to set_val thread safe */
+            results.num_rows = total_rows; 
 
-            // #pragma omp parallel for num_threads(thread_count) schedule(static)
+            #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
                 size_t result_row = 0;
                 for (auto& vec : thread_matches) {
                     for (auto& m : vec.v) {
                         if (col_idx < left_num_columns)
-                            results.set_val(result_row, col, left.get_val(m.left_index, col_idx));
+                            results.columns[col].set_val(result_row, left.get_val(m.left_index, col_idx));
                         else
-                            results.set_val(result_row, col, right.get_val(m.right_index, col_idx - left_num_columns));
+                            results.columns[col].set_val(result_row, right.get_val(m.right_index, col_idx - left_num_columns));
                         result_row++;
                     }
                 }
@@ -155,7 +159,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
 
     namespace views = ranges::views;
     MyColumnarTable results(plan, output_attrs.size());
-    
+
     #pragma omp parallel for schedule(static) num_threads(std::thread::hardware_concurrency())
     for (size_t column_idx = 0; column_idx < output_attrs.size(); ++column_idx) {
         size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
