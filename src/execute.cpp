@@ -8,6 +8,7 @@
 #include "columnBuilder.h"
 #include "unchained_ht.h"
 #include <omp.h>
+#include <time.h>
 
 namespace Contest {
 
@@ -21,7 +22,6 @@ struct match {
 
 struct alignas(64) ThreadMatch {
     std::vector<match> v;
-    // char padding[16];
 };
 
 template<typename ResultType>
@@ -83,8 +83,14 @@ struct JoinAlgorithm {
             size_t left_num_columns = left.columns.size();
             size_t size = output_attrs.size();
 
-            results.num_rows = total_rows; 
+            results.num_rows = total_rows;
 
+            // struct timespec start, end;
+            // clock_gettime(CLOCK_MONOTONIC, &start);
+
+            for (int i = 0; i < size; i++)
+          		results.columns[i].reserve_pages(total_rows);
+            
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
@@ -99,6 +105,12 @@ struct JoinAlgorithm {
                     }
                 }
             }
+
+            // clock_gettime(CLOCK_MONOTONIC, &end);
+            // double time_taken = (end.tv_sec - start.tv_sec) * 1e3 + 
+            //                     (end.tv_nsec - start.tv_nsec) / 1e6;
+            // printf("Χρόνος: %f ms\n", time_taken); 
+        
         } else {
             for (auto& vec : thread_matches)
                 for (auto& m : vec.v) 

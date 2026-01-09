@@ -37,7 +37,7 @@ struct Column_t {
 
     void set_val(size_t idx, value_t val) {
         if (pages.size() * values_per_page <= idx)
-            add_new_page();
+            pages.push_back(new MyPage);        
         size_t page_id = idx / values_per_page;
         size_t offset  = idx % values_per_page;
         auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
@@ -59,17 +59,18 @@ struct Column_t {
             return value_t(val);
         }
     }
-    
-    void add_new_page(void) {
-        auto ret = new MyPage;
-        pages.push_back(ret);
-    }
 
     void set_idx(size_t idx_table_id, size_t idx_column_id) {
         this->idx_table_id = idx_table_id;
         this->idx_column_id = idx_column_id;
         this->is_idx = true;
     }    
+
+    void reserve_pages(size_t num_rows) {
+        size_t pages_to_reserve = num_rows / values_per_page + (num_rows % values_per_page != 0);
+        for (int i = 0; i < pages_to_reserve; i++)
+            pages.push_back(new MyPage);
+    }
 };
 
 struct MyColumnarTable {
