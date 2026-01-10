@@ -170,8 +170,6 @@ struct ColumnINT32 {
             data.emplace_back(value.get_int32());
         } else if (value.is_none()) {
             unset_bitmap(bitmap, num_rows);
-        } else {
-            throw std::runtime_error("wrong type for INT32 column");
         }
         ++num_rows;
     }
@@ -297,7 +295,6 @@ struct ColumnVarchar {
             if (needed_bytes > PAGE_SIZE) 
                 save_page();
             
-
             unset_bitmap(bitmap, num_rows);
             ++num_rows;
             return;
@@ -380,27 +377,13 @@ struct ColumnBuilder {
         }
     }
 
-    void append(MyColumnarTable& left, MyColumnarTable& right, size_t left_row, size_t right_row) {
-        
-        int left_input_cols = left.columns.size();
-        for (size_t idx = 0; idx < output_attrs.size(); ++idx) {
-            const auto& [col_idx, type] = output_attrs[idx];
-            bool from_left = col_idx < left_input_cols;
-            value_t value = from_left ? left.get_val(left_row, col_idx) : right.get_val(right_row, col_idx - left_input_cols);
-            auto& binding = bindings[idx];
-
-            switch (binding.type) {
-                case DataType::INT32:
-                    int32_cols[binding.idx].append(value);
-                    break;
-                case DataType::VARCHAR:
-                    varchar_cols[binding.idx].append(value);
-                    break;
-                default:
-                    throw std::runtime_error("ColumnBuilder: Unsupported DataType at root!");
-            }
+    void append(size_t col_idx, const value_t& value) {
+        auto& binding = bindings[col_idx];
+        if (binding.type == DataType::INT32) {
+            int32_cols[binding.idx].append(value);
+        } else {
+            varchar_cols[binding.idx].append(value);
         }
-        ++total_rows;
     }
 
     ColumnarTable finalize() {

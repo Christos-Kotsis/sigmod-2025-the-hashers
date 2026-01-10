@@ -86,12 +86,12 @@ struct JoinAlgorithm {
         for (auto& vec: thread_matches)
             total_rows += vec.v.size();
 
+        size_t left_num_columns = left.columns.size();
+        size_t size = output_attrs.size();
+
         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { 
-            size_t left_num_columns = left.columns.size();
-            size_t size = output_attrs.size();
 
             results.num_rows = total_rows;
-
             for (int i = 0; i < size; i++)
           		results.columns[i].reserve_pages(total_rows);
             
@@ -108,11 +108,23 @@ struct JoinAlgorithm {
                         result_row++;
                     }
                 }
-            }        
+            }
         } else {
-            for (auto& vec : thread_matches)
-                for (auto& m : vec.v) 
-                    builder->append(left, right, m.left_index, m.right_index);
+            builder->total_rows = total_rows;
+
+            #pragma omp parallel for num_threads(thread_count) schedule(static)
+            for (size_t col = 0; col < size; col++) {
+                size_t col_idx = std::get<0>(output_attrs[col]);
+                for (auto& vec : thread_matches) {
+                    for (auto& m : vec.v) {
+                        if (col_idx < left_num_columns)
+                            builder->append(col, left.get_val(m.left_index, col_idx));
+                        else
+                            builder->append(col, right.get_val(m.right_index, col_idx - left_num_columns));
+                    }
+                }
+            }   
+
             results = builder->finalize();
         }
     }
