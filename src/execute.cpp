@@ -55,7 +55,7 @@ struct JoinAlgorithm {
 
         ThreadMatch thread_matches[thread_count];
         for (int i = 0; i < thread_count; i++)
-            thread_matches[i].v.reserve(200);
+            thread_matches[i].v.reserve(100000);
 
         #pragma omp parallel for num_threads(thread_count) schedule(static)
         for (size_t idx = 0; idx < second.num_rows; idx++) {
@@ -86,8 +86,10 @@ struct JoinAlgorithm {
         }
 
         size_t total_rows = 0;
-        for (auto& vec: thread_matches)
+        for (auto& vec: thread_matches) {
+            // std::cout << vec.v.size() << std::endl;
             total_rows += vec.v.size();
+        }
 
         size_t left_num_columns = left.columns.size();
         size_t size = output_attrs.size();
@@ -114,10 +116,6 @@ struct JoinAlgorithm {
             }
         } else {
             builder->total_rows = total_rows;
-
-            // struct timespec start, end;
-            // clock_gettime(CLOCK_MONOTONIC, &start);
-            
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
@@ -131,12 +129,6 @@ struct JoinAlgorithm {
                 }
             }   
             results = builder->finalize();
-            // clock_gettime(CLOCK_MONOTONIC, &end);
-
-            // double elapsed_ms = (end.tv_sec - start.tv_sec) * 1000.0 + 
-            //                     (end.tv_nsec - start.tv_nsec) / 1000000.0;
-
-            // std::cout << "Χρόνος εκτέλεσης: " << elapsed_ms << " ms" << std::endl;
         }
     }
 };
