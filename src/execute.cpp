@@ -2,6 +2,7 @@
 #include <plan.h>
 #include <table.h>
 #include <inner_column.h>
+#include <iostream>
 
 #include "hash_class.h"
 #include "myTypes.h"
@@ -23,6 +24,8 @@ struct match {
 struct alignas(64) ThreadMatch {
     std::vector<match> v;
 };
+
+int thread_count; 
 
 template<typename ResultType>
 struct JoinAlgorithm {
@@ -47,7 +50,7 @@ struct JoinAlgorithm {
             return;
         }
 
-        int thread_count = std::thread::hardware_concurrency();
+        // int thread_count = std::thread::hardware_concurrency();
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
 
         ThreadMatch thread_matches[thread_count];
@@ -112,6 +115,9 @@ struct JoinAlgorithm {
         } else {
             builder->total_rows = total_rows;
 
+            // struct timespec start, end;
+            // clock_gettime(CLOCK_MONOTONIC, &start);
+            
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
@@ -124,8 +130,13 @@ struct JoinAlgorithm {
                     }
                 }
             }   
-
             results = builder->finalize();
+            // clock_gettime(CLOCK_MONOTONIC, &end);
+
+            // double elapsed_ms = (end.tv_sec - start.tv_sec) * 1000.0 + 
+            //                     (end.tv_nsec - start.tv_nsec) / 1000000.0;
+
+            // std::cout << "Χρόνος εκτέλεσης: " << elapsed_ms << " ms" << std::endl;
         }
     }
 };
@@ -185,7 +196,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
     value_t null_value_t = value_t();
     results.num_rows = table.num_rows;
 
-    #pragma omp parallel for schedule(static) num_threads(std::thread::hardware_concurrency())
+    #pragma omp parallel for schedule(static) num_threads(thread_count)
     for (size_t column_idx = 0; column_idx < output_attrs.size(); ++column_idx) {
         size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
         auto& column = table.columns[in_col_idx];
@@ -279,9 +290,9 @@ ResultType execute_impl(const Plan& plan, size_t node_idx) {
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
+    thread_count=std::thread::hardware_concurrency();
     auto ret = execute_impl<ColumnarTable>(plan, plan.root);
     UnchainedHashTable::free_tags();
-
     return ret; 
 }
 

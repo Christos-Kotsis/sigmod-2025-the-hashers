@@ -197,59 +197,6 @@ struct ColumnVarchar {
         bitmap.reserve(512);
     }
 
-    std::string decode_string(const value_t& val) const {
-        uint16_t table_id   = val.get_table_id();
-        uint16_t column_id  = val.get_column_id();
-        uint16_t page_id    = val.get_page_id();
-        uint16_t offset_id  = val.get_offset();
-
-        const std::vector<Page*>& pages = plan.inputs[table_id].columns[column_id].pages;
-        std::string ret_val;
-
-        if (offset_id) { 
-            auto* page          = pages[page_id]->data;
-            auto num_rows       = *reinterpret_cast<uint16_t*>(page);
-            auto  num_non_null  = *reinterpret_cast<uint16_t*>(page + 2);
-            auto* offset_begin  = reinterpret_cast<uint16_t*>(page + 4);
-            auto* data_begin    = reinterpret_cast<char*>(page + 4 + num_non_null * 2);
-            auto* string_begin  = data_begin;
-            auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
-            uint16_t data_idx = 0;
-            for (uint16_t k = 0; k < num_rows; ++k) {
-                if (get_bitmap(bitmap, k)) {
-                    auto offset = offset_begin[data_idx++];
-                    if (k + 1 == offset_id) {
-                        ret_val.assign(string_begin, data_begin + offset);
-                        break;
-                    }
-                    string_begin = data_begin + offset;
-                }
-            }
-        } else { 
-            bool first_page = true;
-            while (1) {
-                auto* page      = pages[page_id]->data;
-                auto num_rows   = *reinterpret_cast<uint16_t*>(page);
-                if (num_rows == 0xffff || num_rows == 0xfffe) {
-                    auto    num_chars  = *reinterpret_cast<uint16_t*>(page + 2);
-                    auto*   data_begin = reinterpret_cast<char*>(page + 4);
-
-                    if (first_page) {
-                        ret_val.assign(data_begin, data_begin + num_chars);
-                        first_page = false;
-                    } else {
-                        ret_val.insert(ret_val.end(), data_begin, data_begin + num_chars);
-                    }
-                    ++page_id;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        return ret_val;
-    }
-
     void save_long_string(std::string_view data) {
         size_t offset     = 0;
         auto   first_page = true;
@@ -299,28 +246,72 @@ struct ColumnVarchar {
             ++num_rows;
             return;
         }
+        
         if (!value.is_varchar()) 
             throw std::runtime_error("VarcharColState: expected VARCHAR or NULL");
 
-        std::string dec_str = decode_string(value);
-        if (dec_str.size() > PAGE_SIZE - 7) {
-            if (num_rows > 0) 
-                save_page();
+        uint16_t table_id   = value.get_table_id();
+        uint16_t column_id  = value.get_column_id();
+        uint16_t page_id    = value.get_page_id();
+        uint16_t offset_id  = value.get_offset();
 
-            save_long_string(dec_str);
-        } else {
-            size_t next_data_size  = data.size() + dec_str.size();
-            size_t next_num_rows   = num_rows + 1;
-            size_t bitmap_bytes    = next_num_rows / 8 + 1;
-            size_t needed_bytes    = 4 + (offsets.size() + 1) * sizeof(uint16_t) + next_data_size + bitmap_bytes;
+        const std::vector<Page*>& pages = plan.inputs[table_id].columns[column_id].pages;
+        
+        std::string dec_str;
+        if (offset_id) { 
+            auto* page          = pages[page_id]->data;
+            auto mynum_rows       = *reinterpret_cast<uint16_t*>(page);
+            auto  num_non_null  = *reinterpret_cast<uint16_t*>(page + 2);
+            auto* offset_begin  = reinterpret_cast<uint16_t*>(page + 4);
+            auto* data_begin    = reinterpret_cast<char*>(page + 4 + num_non_null * 2);
+            auto* string_begin  = data_begin;
+            auto* mybitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (mynum_rows + 7) / 8);
+            uint16_t data_idx = 0;
+            for (uint16_t k = 0; k < mynum_rows; ++k) {
+                if (get_bitmap(mybitmap, k)) {
+                    auto offset = offset_begin[data_idx++];
+                    if (k + 1 == offset_id) {            
+                        size_t next_data_size  = data.size() + ((data_begin + offset) - string_begin);
+                        size_t next_num_rows   = num_rows + 1;
+                        size_t bitmap_bytes    = next_num_rows / 8 + 1;
+                        size_t needed_bytes    = 4 + (offsets.size() + 1) * sizeof(uint16_t) + next_data_size + bitmap_bytes;
 
-            if (needed_bytes > PAGE_SIZE) 
-                save_page();
+                        if (needed_bytes > PAGE_SIZE) 
+                            save_page();
 
-            set_bitmap(bitmap, num_rows);
-            data.insert(data.end(), dec_str.begin(),  dec_str.end());
-            offsets.emplace_back(static_cast<uint16_t>(data.size()));
-            ++num_rows;
+                        set_bitmap(bitmap, num_rows);
+                        data.insert(data.end(), string_begin, data_begin + offset);
+                        offsets.emplace_back(static_cast<uint16_t>(data.size()));
+                        ++num_rows;
+
+                        return;
+                    }
+                    string_begin = data_begin + offset;
+                }
+            }
+        } else { 
+            bool first_page = true;
+            while (1) {
+                auto* page      = pages[page_id]->data;
+                auto mynum_rows   = *reinterpret_cast<uint16_t*>(page);
+                if (mynum_rows == 0xffff || mynum_rows == 0xfffe) {
+                    auto    num_chars  = *reinterpret_cast<uint16_t*>(page + 2);
+                    auto*   data_begin = reinterpret_cast<char*>(page + 4);
+
+                    if (first_page) {
+                        dec_str.assign(data_begin, data_begin + num_chars);
+                        first_page = false;
+                    } else {
+                        dec_str.insert(dec_str.end(), data_begin, data_begin + num_chars);
+                    }
+                    ++page_id;
+                } else {
+                    if (num_rows > 0) 
+                        save_page();
+                    save_long_string(dec_str);
+                    return;
+                }
+            }
         }
     }
 
