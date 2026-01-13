@@ -2,22 +2,30 @@
 #include <plan.h>
 #include <table.h>
 #include <inner_column.h>
-#include <atomic>
+#include <iostream>
 
 #include "hash_class.h"
 #include "myTypes.h"
 #include "columnBuilder.h"
 #include "unchained_ht.h"
+#include <omp.h>
+#include <time.h>
 
 namespace Contest {
 
 template<typename ResultType>
 ResultType execute_impl(const Plan& plan, size_t node_idx);
 
-struct thread_work {
-    std::atomic<int> current_page; 
-    size_t end_page;
+struct match {
+    size_t left_index;
+    size_t right_index;
 };
+
+struct alignas(64) ThreadMatch {
+    std::vector<match> v;
+};
+
+int thread_count; 
 
 template<typename ResultType>
 struct JoinAlgorithm {
@@ -43,11 +51,6 @@ struct JoinAlgorithm {
         MyColumnarTable& first  = build_left ? left  : right;
         MyColumnarTable& second = build_left ? right : left;
 
-        size_t first_col        = build_left ? left_col  : right_col;
-        size_t second_col       = build_left ? right_col : left_col;
-
-        size_t left_num_columns = left.columns.size();
-
         if (first.num_rows == 0 || second.num_rows == 0) {
             if constexpr(std::is_same_v<ResultType, ColumnarTable>)
                 results = builder->finalize();
@@ -56,95 +59,35 @@ struct JoinAlgorithm {
 
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
 
-        size_t num_threads = std::thread::hardware_concurrency();
-        thread_work tw[num_threads];
+        ThreadMatch thread_matches[thread_count];
+        for (int i = 0; i < thread_count; i++)
+            thread_matches[i].v.reserve(100000);
 
-        size_t total_rows = second.num_rows;
-        size_t total_pages = second.columns[second_col].total_pages(plan);
-        
-        size_t rows_per_page = (second.columns[second_col].is_idx) ? 1984 : PAGE_SIZE / sizeof(value_t);
-        size_t pages_per_thread = total_pages / num_threads + 1;
+        Column_t& sec_col = second.columns[second_col];
+        #pragma omp parallel for num_threads(thread_count) schedule(static)
+        for (size_t idx = 0; idx < second.num_rows; idx++) {
+            const value_t& val = sec_col.get_val(idx, plan);
+            if (val.is_none())
+                continue;
 
-        std::vector<std::thread> threads;
-        
-        std::vector<ThreadMatches> thread_matches(num_threads);
-        thread_matches.resize(num_threads);
-        for (auto& row_vec : thread_matches)
-            row_vec.v.reserve(second.num_rows);
-        threads.reserve(num_threads);
-
-        for (size_t t = 0; t < num_threads; t++) {
-            tw[t].current_page =  t * pages_per_thread;
-            tw[t].end_page = std::min(tw[t].current_page + pages_per_thread, total_pages);
-        }
-
-        for (size_t t = 0; t < num_threads; t++) {
-            threads.emplace_back([&, t]() {
-                UnchainedHashTable::Tuple *range_start, *range_end, *cur;
-                size_t page_idx;
-                bool work_stealing_phase = false;
-
-                while (1) {
-                    if (!work_stealing_phase) {
-                        page_idx = tw[t].current_page.fetch_add(1);
-                        if (page_idx >= tw[t].end_page) {
-                            work_stealing_phase = true;
-                        }
+            size_t left_idx, right_idx;
+            UnchainedHashTable::Tuple *start, *end, *cur;
+            int tid = omp_get_thread_num();
+            const int32_t key = val.get_int32();
+            if (hash_table.lookup(key, &start, &end)) {
+                for (cur = start; cur != end; cur++) {
+                    if (cur->key != key) 
+                        continue;
+					
+                    if (build_left) {
+                        left_idx  = cur->record;
+                        right_idx = idx;
+                    } else {
+                        left_idx  = idx;
+                        right_idx = cur->record;
                     }
-                    
-                    if (work_stealing_phase) { // work-stealing phase
-                        int i;
-                        for (i = 0; i < num_threads; i++) {
-                            page_idx = tw[i].current_page.fetch_add(1);
-                            if (page_idx < tw[i].end_page)
-                                break;
-                        }
-                        if (i == num_threads)
-                            break;
-                    }
-                    
-                    size_t my_start = page_idx * rows_per_page;
-                    size_t my_end = std::min(my_start + rows_per_page, total_rows);
 
-                    for (size_t idx = my_start; idx < my_end; idx++) {
-                        const value_t& val = second.get_val(idx, second_col);
-                        if (!val.is_int32())
-                            continue;
-
-                        int32_t key = val.get_int32();
-
-                        if (hash_table.lookup(key, &range_start, &range_end)) {
-                            for (cur = range_start; cur != range_end; ++cur) {
-                                if (cur->key != key)
-                                    continue;
-
-                                size_t left_idx  = build_left ? cur->record - 1 : idx;
-                                size_t right_idx = build_left ? idx : cur->record - 1;
-
-                                thread_matches[t].v.push_back({left_idx, right_idx});
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        for (auto& th : threads)
-            th.join();
-
-        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) {
-            size_t result_row = 0;
-            for (auto& vec : thread_matches) {
-                for (auto& m : vec.v) {
-                    size_t col = 0;
-                    for (auto [col_idx, _] : output_attrs) {
-                        if (col_idx < left_num_columns)
-                            results.set_val(result_row, col, left.get_val(m.left_idx, col_idx));
-                        else
-                            results.set_val(result_row, col, right.get_val(m.right_idx, col_idx - left_num_columns));
-                        col++;
-                    }
-                    result_row++;
+                    thread_matches[tid].v.push_back({left_idx, right_idx});
                 }
             }
 
@@ -152,6 +95,52 @@ struct JoinAlgorithm {
             for (auto& vec : thread_matches)
                 for (auto& m : vec.v) 
                     builder->append(left, right, m.left_idx, m.right_idx);
+            results = builder->finalize();
+        }
+
+        size_t total_rows = 0;
+        for (auto& vec: thread_matches)
+            total_rows += vec.v.size();
+
+        size_t left_num_columns = left.columns.size();
+        size_t size = output_attrs.size();
+
+        if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { 
+
+            results.num_rows = total_rows;
+            for (int i = 0; i < size; i++)
+          		results.columns[i].reserve_pages(total_rows);
+            
+            #pragma omp parallel for num_threads(thread_count) schedule(static)
+            for (size_t col = 0; col < size; col++) {
+                size_t col_idx = std::get<0>(output_attrs[col]);
+                size_t result_row = 0;
+                for (auto& vec : thread_matches) {
+                    for (auto& m : vec.v) {
+                        if (col_idx < left_num_columns)
+                            results.columns[col].set_val(result_row, left.get_val(m.left_index, col_idx));
+                        else
+                            results.columns[col].set_val(result_row, right.get_val(m.right_index, col_idx - left_num_columns));
+                        result_row++;
+                    }
+                }
+            }
+        } else {
+            builder->total_rows = total_rows;
+
+            #pragma omp parallel for num_threads(thread_count) schedule(static)
+            for (size_t col = 0; col < size; col++) {
+                size_t col_idx = std::get<0>(output_attrs[col]);
+                for (auto& vec : thread_matches) {
+                    for (auto& m : vec.v) {
+                        if (col_idx < left_num_columns)
+                            builder->append(col, left.get_val(m.left_index, col_idx));
+                        else
+                            builder->append(col, right.get_val(m.right_index, col_idx - left_num_columns));
+                    }
+                }
+            }   
+            
             results = builder->finalize();
         }
     }
@@ -209,81 +198,79 @@ MyColumnarTable execute_scan(const Plan&             plan,
 
     namespace views = ranges::views;
     MyColumnarTable results(plan, output_attrs.size());
-    
-    auto task = [&](size_t begin, size_t end) {
-        for (size_t column_idx = begin; column_idx < end; ++column_idx) {
-            size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
-            auto& column = table.columns[in_col_idx];
-            
-            bool is_idx = true;
-            size_t sum_rows = 0;
-            if (column.type == DataType::INT32) { 
-                for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
-                    auto  num_rows   = *reinterpret_cast<uint16_t*>(page);
-                    auto  num_non_null   = *reinterpret_cast<uint16_t*>(page + sizeof(uint16_t)); 
-                    sum_rows += num_rows;
-                    if (num_rows != num_non_null) { 
-                        is_idx = false;
-                        break;
-                    }
-                } 
-                if (is_idx) {
-                    results.num_rows = sum_rows;
-                    results.set_idx(column_idx, table_id, in_col_idx);
-                    continue;
-                }
-            } else {
-                is_idx = false;
-            }
-        
-            results.reserve_pages(column_idx, table.num_rows);
 
-            size_t row_idx = 0;
-            uint16_t page_id = 0;
+    value_t null_value_t = value_t();
+    results.num_rows = table.num_rows;
 
+    #pragma omp parallel for schedule(static) num_threads(thread_count)
+    for (size_t column_idx = 0; column_idx < output_attrs.size(); ++column_idx) {
+        size_t in_col_idx = std::get<0>(output_attrs[column_idx]); 
+        auto& column = table.columns[in_col_idx];
+
+        bool is_idx = true;
+        size_t sum_rows = 0;
+        if (column.type == DataType::INT32) { 
             for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
-                switch (column.type) {
-                case DataType::INT32: {
-                    auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
-                    auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
-                    auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
-                    uint16_t data_idx = 0;
+                auto  num_rows   = *reinterpret_cast<uint16_t*>(page);
+                auto  num_non_null   = *reinterpret_cast<uint16_t*>(page + sizeof(uint16_t)); 
+                sum_rows += num_rows;
+                if (num_rows != num_non_null) { 
+                    is_idx = false;
+                    break;
+                }
+            }
+            if (is_idx) {
+                results.set_idx(column_idx, table_id, in_col_idx);
+                continue;
+            }
+        } else {
+            is_idx = false;
+        }
 
+        size_t row_idx = 0;
+        uint16_t page_id = 0;
+
+        for (auto* page: column.pages | views::transform([](auto* page) { return page->data; })) {
+            switch (column.type) {
+            case DataType::INT32: {
+                auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
+                auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
+                auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
+                uint16_t data_idx = 0;
+            
+                for (uint16_t i = 0; i < num_rows; ++i) {
+                    if (get_bitmap(bitmap, i)) {
+                        auto value = data_begin[data_idx++];
+                        results.columns[column_idx].set_val(row_idx, value_t(value));
+                    } else {
+                        results.columns[column_idx].set_val(row_idx, null_value_t);
+                    }
+                    row_idx++;
+                }
+                break;
+            }
+            case DataType::VARCHAR: {
+                auto num_rows = *reinterpret_cast<uint16_t*>(page);
+                if (num_rows == 0xffff) {
+                    results.columns[column_idx].set_val(row_idx, value_t(table_id, in_col_idx, page_id, 0));
+                    row_idx++;
+                } else if (!(num_rows == 0xfffe)) {
+                    auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
                     for (uint16_t i = 0; i < num_rows; ++i) {
                         if (get_bitmap(bitmap, i)) {
-                            auto value = data_begin[data_idx++];
-                            results.set_val(row_idx, column_idx, value_t(value));
+                            results.columns[column_idx].set_val(row_idx, value_t(table_id, in_col_idx, page_id, i + 1));
                         } else {
-                            results.set_val(row_idx, column_idx, value_t());
+                            results.columns[column_idx].set_val(row_idx, null_value_t);
                         }
                         row_idx++;
                     }
-                    break;
                 }
-                case DataType::VARCHAR: {
-                    auto num_rows = *reinterpret_cast<uint16_t*>(page);
-                    if (num_rows == 0xffff) {
-                        results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
-                        row_idx++;
-                    } else if (!(num_rows == 0xfffe)) {
-                        auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
-                        for (uint16_t i = 0; i < num_rows; ++i) {
-                            if (get_bitmap(bitmap, i)) {
-                                results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, i + 1));
-                            } else {
-                                results.set_val(row_idx, column_idx, value_t());
-                            }
-                            row_idx++;
-                        }
-                    }
-                    break;
-                }
-                }
-                page_id++;
+                break;
             }
+            }
+            page_id++;
         }
-    };
-    filter_tp.run(task, output_attrs.size());
+    }
     return results;
 }
 
@@ -309,6 +296,7 @@ ResultType execute_impl(const Plan& plan, size_t node_idx) {
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
+    thread_count=std::thread::hardware_concurrency();
     auto ret = execute_impl<ColumnarTable>(plan, plan.root);
     UnchainedHashTable::free_tags();
     return ret; 

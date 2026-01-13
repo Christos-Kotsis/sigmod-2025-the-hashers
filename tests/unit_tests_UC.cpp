@@ -5,6 +5,7 @@
 #include "columnBuilder.h"
 #include <nmmintrin.h>
 
+
 uint64_t hash_func(uint32_t key) {
     return static_cast<uint64_t>(key) * 11400714819323198485ull;
 }
@@ -210,6 +211,4 @@ TEST_CASE("Lookup", "[Lookup]") {
     }
     
     UnchainedHashTable::free_tags(); 
-
 }
-
