@@ -5,6 +5,7 @@
 #include "columnBuilder.h"
 #include <nmmintrin.h>
 
+
 uint64_t hash_func(uint32_t key) {
     uint64_t k = 0x8648DBDB ;
     uint32_t crc = _mm_crc32_u32(0, key);
@@ -14,8 +15,11 @@ uint64_t hash_func(uint32_t key) {
 TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Empty build") {
+        
+        std::vector<std::tuple<size_t, DataType>> attrs;
+        Plan plan;
 
-        MyColumnarTable col_table(0);
+        MyColumnarTable col_table(plan, 0);
 
         UnchainedHashTable::init_tags();
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
@@ -29,9 +33,12 @@ TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Simple creation with 1 element") {
 
-        MyColumnarTable col_table(1);
+        Plan plan;
+        MyColumnarTable col_table(plan, 1);
+        col_table.reserve_pages(0, 1);
+        
         value_t val(14);
-        col_table.set_at(0, 0, val);
+        col_table.set_val(0, 0, val);
 
         UnchainedHashTable::init_tags();
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
@@ -45,10 +52,13 @@ TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Simple creation with multiple elements") {
 
-        MyColumnarTable col_table(1);
+        Plan plan;
+        MyColumnarTable col_table(plan, 1);
+        col_table.reserve_pages(0, 3);        
+
         for (int i = 13; i < 16; i++) {
             value_t val(i);
-            col_table.set_at(i - 13, 0, val);
+            col_table.set_val(i - 13, 0, val);
         }
 
         UnchainedHashTable::init_tags();
@@ -63,13 +73,17 @@ TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Creation with multiple columns and multiple elements") {
 
-        MyColumnarTable col_table(2);
+        Plan plan;
+        MyColumnarTable col_table(plan, 2);
+        col_table.reserve_pages(0, 3);
+        col_table.reserve_pages(1, 3);   
+
         for (int i = 0; i < 2; i++) 
             for (int j = 13; j < 16; j++) {
                 value_t val((i+1) * j);
-                col_table.set_at(j - 13, i, val);
+                col_table.set_val(j - 13, i, val);
             }
-        col_table.set_at(3, 1, value_t(11));
+        col_table.set_val(3, 1, value_t(11));
         
 
         UnchainedHashTable::init_tags();
@@ -84,12 +98,15 @@ TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Bloom filters check") {
 
-        MyColumnarTable col_table(1);
+        Plan plan;
+        MyColumnarTable col_table(plan, 1);
+        col_table.reserve_pages(0, 3);  
+
         uint64_t key_hash_value[3] = {0, 0, 0};
         for (int i = 0; i < 3; i++) {
             value_t val(i);
             key_hash_value[i] = hash_func(val.get_int32());
-            col_table.set_at(i, 0, val);
+            col_table.set_val(i, 0, val);
         }      
 
         UnchainedHashTable::init_tags();
@@ -110,10 +127,13 @@ TEST_CASE("Construct", "[Construct]") {
 
     SECTION("Stress test") {
         
-        MyColumnarTable col_table(1);
+        Plan plan;
+        MyColumnarTable col_table(plan, 1);
+        col_table.reserve_pages(0, 100000);
+
         for (int i = 0; i < 100000; i++) {
             value_t val(i);
-            col_table.set_at(i, 0, val);
+            col_table.set_val(i, 0, val);
         }
 
         UnchainedHashTable::init_tags();
@@ -129,10 +149,13 @@ TEST_CASE("Construct", "[Construct]") {
 
 TEST_CASE("Lookup", "[Lookup]") {
 
-    MyColumnarTable col_table(1);
+    Plan plan;
+    MyColumnarTable col_table(plan, 1);
+    col_table.reserve_pages(0, 100);  
+
     for (int i = 0; i < 100; i++) {
         value_t val(i);
-        col_table.set_at(i, 0, val);
+        col_table.set_val(i, 0, val);
     }
 
     UnchainedHashTable::init_tags();
@@ -189,6 +212,4 @@ TEST_CASE("Lookup", "[Lookup]") {
     }
     
     UnchainedHashTable::free_tags(); 
-
 }
-

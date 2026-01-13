@@ -1,13 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include "attribute.h"
 #include "statement.h"
-#include "unchained_ht.h"
 #include <cstddef>
 #include <cstring>
 #include <table.h>
 #include <plan.h>
 #include <vector>
 #include <string.h>
+#include <iostream>
 
 #include "myTypes.h"
 #include "columnBuilder.h"
@@ -44,25 +44,26 @@ TEST_CASE("One Page", "[One Page]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(3, 1);
-        result.set_at(0, 0, value_t(1));
-        result.set_at(1, 0, value_t(2));
-        result.set_at(2, 0, value_t(3));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 3);
+        result.set_val(0, 0, value_t(1));
+        result.set_val(1, 0, value_t(2));
+        result.set_val(2, 0, value_t(3));
 
         ColumnBuilder builder(attrs, plan);
-            
-        builder.append(result, dummy_right, 0, 0);
+
+        builder.append(0, value_t(1));
         ColumnINT32& col = builder.int32_cols[0];
         REQUIRE(col.num_rows == 1);
         REQUIRE(col.data[0] == 1);
         
-        builder.append(result, dummy_right, 1, 0);
+        builder.append(0, value_t(2));
         REQUIRE(col.num_rows == 2);
         REQUIRE(col.data[1] == 2);
 
-        builder.append(result, dummy_right, 2, 0);
+        builder.append(0, value_t(3));
         REQUIRE(col.num_rows == 3);
         REQUIRE(col.data[2] == 3);
 
@@ -89,28 +90,29 @@ TEST_CASE("One Page", "[One Page]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(3, 1);
-        result.set_at(0, 0, value_t(0, 0, 0, 1));
-        result.set_at(1, 0, value_t(0, 0, 0, 2));
-        result.set_at(2, 0, value_t(0, 0, 0, 3));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 3);
+        result.set_val(0, 0, value_t(0, 0, 0, 1));
+        result.set_val(1, 0, value_t(0, 0, 0, 2));
+        result.set_val(2, 0, value_t(0, 0, 0, 3));
 
         ColumnBuilder builder(attrs, plan);
 
-        builder.append(result, dummy_right, 0, 0);
+        builder.append(0, value_t(0, 0, 0, 1));
         ColumnVarchar& col = builder.varchar_cols[0];
         
         REQUIRE(col.num_rows == 1);
         auto expected = std::string_view("1");
         REQUIRE(std::equal(col.data.begin(), col.data.begin() + col.offsets[0], expected.begin()));
         
-        builder.append(result, dummy_right, 1, 0);
+        builder.append(0, value_t(0, 0, 0, 2));
         REQUIRE(col.num_rows == 2);
         expected = std::string_view("2");
         REQUIRE(std::equal(col.data.begin() + col.offsets[0], col.data.begin() + col.offsets[1], expected.begin()));
 
-        builder.append(result, dummy_right, 2, 0);
+        builder.append(0, value_t(0, 0, 0, 3));
         REQUIRE(col.num_rows == 3);
         expected = std::string_view("3");
         REQUIRE(std::equal(col.data.begin() + col.offsets[1], col.data.begin() + col.offsets[2], expected.begin()));
@@ -143,11 +145,12 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(ints_to_insert, 1);
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, ints_to_insert);
         for (int i = 0; i < ints_to_insert; i++) 
-            result.set_at(i, 0, value_t(i));
+            result.set_val(i, 0, value_t(i));
         
         ColumnBuilder builder(attrs, plan);    
         for (int i = 0; i < ints_to_insert; i++) {
@@ -159,7 +162,7 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
                 for (int j = 0; j < bitmap_size_per_page; j++) 
                     REQUIRE(col.bitmap[j] == 0xff);
             }
-            builder.append(result, dummy_right, i, 0);
+            builder.append(0, value_t(i));
         }
 
         // check second page
@@ -192,18 +195,7 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
         Table table(std::move(data), std::move(types));
         ColumnarTable table1 = table.to_columnar();
         plan.inputs.emplace_back(std::move(table1));
-        
-        // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
-
-        MyColumnarTable result(chars_to_insert, 1);
-        for (int i = 0; i < chars_to_insert; i++) { 
-            if (i < chars_per_page)
-                result.set_at(i, 0, value_t(0, 0, 0, i));
-            else 
-                result.set_at(i, 0, value_t(0, 0, 1, i - chars_per_page));
-        }
-        
+          
         ColumnBuilder builder(attrs, plan);    
         auto expected = std::string_view("a");
         for (int i = 0; i < chars_to_insert; i++) {
@@ -224,7 +216,10 @@ TEST_CASE("Multiple Pages", "[Multiple Pages]") {
 
                 REQUIRE(col.bitmap[bitmap_size_per_page-1] == 0x0f); // last pos is not full
             }
-            builder.append(result, dummy_right, i, 0);
+            if (i < chars_per_page)
+                builder.append(0, value_t(0, 0, 0, i + 1));
+            else 
+                builder.append(0, value_t(0, 0, 0, i - chars_per_page + 1));            
         }
 
         // check second page
@@ -266,13 +261,14 @@ TEST_CASE("Long Strings", "[Long Strings]") {
         plan.inputs.emplace_back(std::move(table1));
         
         // result of execute_scan for the first column
-        MyColumnarTable dummy_right(0);
+        MyColumnarTable dummy_right(plan, 0);
 
-        MyColumnarTable result(1, 1);
-        result.set_at(0, 0, value_t(0, 0, 0, 0));
+        MyColumnarTable result(plan, 1);
+        result.reserve_pages(0, 1);
+        result.set_val(0, 0, value_t(0, 0, 0, 0));
 
         ColumnBuilder builder(attrs, plan);
-        builder.append(result, dummy_right, 0, 0);
+        builder.append(0, value_t(0, 0, 0, 0));
         
         ColumnVarchar& col = builder.varchar_cols[0];
         Column& table_column = col.column;

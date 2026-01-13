@@ -86,6 +86,11 @@ struct MyColumnarTable {
             columns.push_back(Column_t());
     }
 
+    void reserve_pages(size_t column_idx, size_t num_rows) {
+        this->num_rows = num_rows;
+        columns[column_idx].reserve_pages(num_rows);
+    }
+
     void set_val(size_t idx, size_t column, value_t val) {
         if (idx >= num_rows)
             num_rows++;
@@ -259,7 +264,7 @@ struct ColumnVarchar {
         
         if (offset_id) { 
             auto* page          = pages[page_id]->data;
-            auto mynum_rows       = *reinterpret_cast<uint16_t*>(page);
+            auto  mynum_rows    = *reinterpret_cast<uint16_t*>(page);
             auto  num_non_null  = *reinterpret_cast<uint16_t*>(page + 2);
             auto* offset_begin  = reinterpret_cast<uint16_t*>(page + 4);
             auto* data_begin    = reinterpret_cast<char*>(page + 4 + num_non_null * 2);
