@@ -114,6 +114,7 @@ struct JoinAlgorithm {
             }
         } else {
             builder->total_rows = total_rows;
+
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
@@ -126,6 +127,7 @@ struct JoinAlgorithm {
                     }
                 }
             }   
+            
             results = builder->finalize();
         }
     }

@@ -257,7 +257,6 @@ struct ColumnVarchar {
 
         const std::vector<Page*>& pages = plan.inputs[table_id].columns[column_id].pages;
         
-        std::string dec_str;
         if (offset_id) { 
             auto* page          = pages[page_id]->data;
             auto mynum_rows       = *reinterpret_cast<uint16_t*>(page);
@@ -291,6 +290,7 @@ struct ColumnVarchar {
             }
         } else { 
             bool first_page = true;
+            std::string dec_str;
             while (1) {
                 auto* page      = pages[page_id]->data;
                 auto mynum_rows   = *reinterpret_cast<uint16_t*>(page);
