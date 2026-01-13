@@ -57,7 +57,7 @@ struct JoinAlgorithm {
             thread_matches[i].v.reserve(100000);
 
         Column_t& sec_col = second.columns[second_col];
-        #pragma omp parallel for num_threads(thread_count) schedule(static)
+        #pragma omp parallel for num_threads(thread_count) schedule(dynamic, 1100)
         for (size_t idx = 0; idx < second.num_rows; idx++) {
             const value_t& val = sec_col.get_val(idx, plan);
             if (val.is_none())
@@ -73,11 +73,11 @@ struct JoinAlgorithm {
                         continue;
 					
                     if (build_left) {
-                        left_idx  = cur->record;
+                        left_idx  = cur->record - 1;
                         right_idx = idx;
                     } else {
                         left_idx  = idx;
-                        right_idx = cur->record;
+                        right_idx = cur->record - 1;
                     }
 
                     thread_matches[tid].v.push_back({left_idx, right_idx});
@@ -114,7 +114,7 @@ struct JoinAlgorithm {
             }
         } else {
             builder->total_rows = total_rows;
-
+            
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
                 size_t col_idx = std::get<0>(output_attrs[col]);
