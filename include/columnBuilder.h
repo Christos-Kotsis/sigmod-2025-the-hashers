@@ -104,11 +104,6 @@ struct MyColumnarTable {
     void set_idx(size_t column, size_t idx_table_id, size_t idx_column_id) {
         columns[column].set_idx(idx_table_id, idx_column_id);
     }
-
-    void reserve_pages(size_t column_idx, size_t num_rows) {
-        this->num_rows = num_rows;
-        columns[column_idx].reserve_pages(num_rows);
-    }
     
 };
 
@@ -354,10 +349,7 @@ struct ColumnBuilder {
         
         table.num_rows = 0;
         table.columns.reserve(output_attrs.size());
-        
         bindings.reserve(output_attrs.size());
-        int32_cols.reserve(output_attrs.size());
-        varchar_cols.reserve(output_attrs.size());
 
         for (auto& [_, type] : output_attrs) {
             table.columns.emplace_back(type);

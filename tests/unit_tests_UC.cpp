@@ -7,9 +7,10 @@
 
 
 uint64_t hash_func(uint32_t key) {
-    return static_cast<uint64_t>(key) * 11400714819323198485ull;
+    uint64_t k = 0x8648DBDB ;
+    uint32_t crc = _mm_crc32_u32(0, key);
+    return crc * ((k << 32) + 1);
 }
-
 
 TEST_CASE("Construct", "[Construct]") {
 
@@ -24,7 +25,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 0);
-        REQUIRE(hash_table.dir_size == 4); // minimum dir-size should be 4
+        REQUIRE(hash_table.dir_size == 2); // minimum dir-size should be 2
 
         UnchainedHashTable::free_tags();
 
@@ -43,7 +44,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 1);
-        REQUIRE(hash_table.dir_size == 4);
+        REQUIRE(hash_table.dir_size == 2);
 
         UnchainedHashTable::free_tags();
 
@@ -64,7 +65,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 3);
-        REQUIRE(hash_table.dir_size == 4);
+        REQUIRE(hash_table.dir_size == 8);
 
         UnchainedHashTable::free_tags();        
 
@@ -89,7 +90,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 1);
       
         REQUIRE(hash_table.adj_size == 4);
-        REQUIRE(hash_table.dir_size == 4);
+        REQUIRE(hash_table.dir_size == 8);
 
         UnchainedHashTable::free_tags();  
 
@@ -139,7 +140,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 100000);
-        REQUIRE(hash_table.dir_size == 131072);
+        REQUIRE(hash_table.dir_size == 262144);
 
         UnchainedHashTable::free_tags(); 
     }
