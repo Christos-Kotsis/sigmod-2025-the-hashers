@@ -7,9 +7,7 @@
 
 
 uint64_t hash_func(uint32_t key) {
-    uint64_t k = 0x8648DBDB ;
-    uint32_t crc = _mm_crc32_u32(0, key);
-    return crc * ((k << 32) + 1);
+    return static_cast<uint64_t>(key) * 11400714819323198485ull;
 }
 
 TEST_CASE("Construct", "[Construct]") {
@@ -25,7 +23,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 0);
-        REQUIRE(hash_table.dir_size == 2); // minimum dir-size should be 2
+        REQUIRE(hash_table.dir_size == 4); // minimum dir-size should be 4
 
         UnchainedHashTable::free_tags();
 
@@ -44,7 +42,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 1);
-        REQUIRE(hash_table.dir_size == 2);
+        REQUIRE(hash_table.dir_size == 4);
 
         UnchainedHashTable::free_tags();
 
@@ -65,7 +63,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 3);
-        REQUIRE(hash_table.dir_size == 8);
+        REQUIRE(hash_table.dir_size == 4);
 
         UnchainedHashTable::free_tags();        
 
@@ -90,7 +88,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 1);
       
         REQUIRE(hash_table.adj_size == 4);
-        REQUIRE(hash_table.dir_size == 8);
+        REQUIRE(hash_table.dir_size == 4);
 
         UnchainedHashTable::free_tags();  
 
@@ -125,6 +123,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::free_tags();  
     }
 
+
     SECTION("Stress test") {
         
         Plan plan;
@@ -140,7 +139,7 @@ TEST_CASE("Construct", "[Construct]") {
         UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
       
         REQUIRE(hash_table.adj_size == 100000);
-        REQUIRE(hash_table.dir_size == 262144);
+        REQUIRE(hash_table.dir_size == 131072);
 
         UnchainedHashTable::free_tags(); 
     }
