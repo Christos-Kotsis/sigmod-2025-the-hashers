@@ -36,13 +36,20 @@ struct JoinAlgorithm {
     const Plan&                                      plan;
     size_t                                           left_col, right_col;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
-    ColumnBuilder*                                   builder;   
+    ColumnBuilder*                                   builder;
+
+    struct Match {
+        size_t left_idx;
+        size_t right_idx;
+    };
+
+    struct alignas(64) ThreadMatches {
+        std::vector<Match> v;
+    };
 
     void run() {
-        MyColumnarTable& first  = (build_left) ? left : right;
-        MyColumnarTable& second = (build_left) ? right : left;
-        size_t first_col        = (build_left) ? left_col : right_col;
-        size_t second_col       = (build_left) ? right_col : left_col;
+        MyColumnarTable& first  = build_left ? left  : right;
+        MyColumnarTable& second = build_left ? right : left;
 
         if (first.num_rows == 0 || second.num_rows == 0) {
             if constexpr(std::is_same_v<ResultType, ColumnarTable>)
@@ -83,6 +90,12 @@ struct JoinAlgorithm {
                     thread_matches[tid].v.push_back({left_idx, right_idx});
                 }
             }
+
+        } else {
+            for (auto& vec : thread_matches)
+                for (auto& m : vec.v) 
+                    builder->append(left, right, m.left_idx, m.right_idx);
+            results = builder->finalize();
         }
 
         size_t total_rows = 0;
@@ -132,6 +145,7 @@ struct JoinAlgorithm {
         }
     }
 };
+
 
 template<typename ResultType>
 ResultType execute_hash_join(const Plan&             plan,
