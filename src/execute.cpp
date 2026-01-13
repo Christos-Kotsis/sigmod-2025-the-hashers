@@ -50,16 +50,16 @@ struct JoinAlgorithm {
             return;
         }
 
-        // int thread_count = std::thread::hardware_concurrency();
         UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
 
         ThreadMatch thread_matches[thread_count];
         for (int i = 0; i < thread_count; i++)
             thread_matches[i].v.reserve(100000);
 
+        Column_t& sec_col = second.columns[second_col];
         #pragma omp parallel for num_threads(thread_count) schedule(static)
         for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = second.get_val(idx, second_col);
+            const value_t& val = sec_col.get_val(idx, plan);
             if (val.is_none())
                 continue;
 
@@ -86,10 +86,8 @@ struct JoinAlgorithm {
         }
 
         size_t total_rows = 0;
-        for (auto& vec: thread_matches) {
-            // std::cout << vec.v.size() << std::endl;
+        for (auto& vec: thread_matches)
             total_rows += vec.v.size();
-        }
 
         size_t left_num_columns = left.columns.size();
         size_t size = output_attrs.size();
@@ -238,7 +236,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
             case DataType::VARCHAR: {
                 auto num_rows = *reinterpret_cast<uint16_t*>(page);
                 if (num_rows == 0xffff) {
-                    results.set_val(row_idx, column_idx, value_t(table_id, in_col_idx, page_id, 0));
+                    results.columns[column_idx].set_val(row_idx, value_t(table_id, in_col_idx, page_id, 0));
                     row_idx++;
                 } else if (!(num_rows == 0xfffe)) {
                     auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
