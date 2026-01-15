@@ -25,7 +25,69 @@ struct alignas(64) ThreadMatch {
     std::vector<match> v;
 };
 
+struct InserterWrapper {
+    ColumnInserter<int32_t>* int_ins = nullptr;
+    ColumnInserter<std::string>* str_ins = nullptr;
+};
+
 int thread_count; 
+
+void decode_and_insert_string(const value_t& val, const Plan& plan, InserterWrapper& ins) {
+    uint16_t table_id   = val.get_table_id();
+    uint16_t column_id  = val.get_column_id();
+    uint16_t page_id    = val.get_page_id();
+    uint16_t offset_id  = val.get_offset();
+
+    const std::vector<Page*>& pages = plan.inputs[table_id].columns[column_id].pages;
+
+    if (offset_id) { 
+        auto* page          = pages[page_id]->data;
+        auto num_rows       = *reinterpret_cast<uint16_t*>(page);
+        auto  num_non_null  = *reinterpret_cast<uint16_t*>(page + 2);
+        auto* offset_begin  = reinterpret_cast<uint16_t*>(page + 4);
+        auto* data_begin    = reinterpret_cast<char*>(page + 4 + num_non_null * 2);
+        auto* string_begin  = data_begin;
+        auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8);
+        char* current_string_ptr = data_begin; 
+        uint16_t data_idx = 0;
+        
+        for (uint16_t k = 0; k < num_rows; ++k) {
+            if (get_bitmap(bitmap, k)) {
+                auto offset = offset_begin[data_idx++];
+                char* string_end = data_begin + offset; 
+                
+                if (k + 1 == offset_id) {
+                    size_t length = string_end - current_string_ptr;
+                    ins.str_ins->insert(std::string_view(current_string_ptr, length));
+                    return; 
+                }
+                current_string_ptr = string_end;
+            }
+        }
+    } else { 
+        std::string long_str;
+        bool first_page = true;
+        while (1) {
+            auto* page      = pages[page_id]->data;
+            auto num_rows   = *reinterpret_cast<uint16_t*>(page);
+            if (num_rows == 0xffff || num_rows == 0xfffe) {
+                auto    num_chars  = *reinterpret_cast<uint16_t*>(page + 2);
+                auto*   data_begin = reinterpret_cast<char*>(page + 4);
+
+                if (first_page) {
+                    long_str.assign(data_begin, data_begin + num_chars);
+                    first_page = false;
+                } else {
+                    long_str.insert(long_str.end(), data_begin, data_begin + num_chars);
+                }
+                ++page_id;
+            } else {
+                ins.str_ins->insert(long_str);
+                break;
+            }
+        }
+    }
+}
 
 template<typename ResultType>
 struct JoinAlgorithm {
@@ -36,7 +98,7 @@ struct JoinAlgorithm {
     const Plan&                                      plan;
     size_t                                           left_col, right_col;
     const std::vector<std::tuple<size_t, DataType>>& output_attrs;
-    ColumnBuilder*                                   builder;   
+    std::vector<InserterWrapper>*                    inserters;
 
     void run() {
         MyColumnarTable& first  = (build_left) ? left : right;
@@ -44,20 +106,19 @@ struct JoinAlgorithm {
         size_t first_col        = (build_left) ? left_col : right_col;
         size_t second_col       = (build_left) ? right_col : left_col;
 
-        if (first.num_rows == 0 || second.num_rows == 0) {
-            if constexpr(std::is_same_v<ResultType, ColumnarTable>)
-                results = builder->finalize();
+        if (first.num_rows == 0 || second.num_rows == 0)
             return;
-        }
 
-        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(first, first_col, thread_count);
 
         ThreadMatch thread_matches[thread_count];
         for (int i = 0; i < thread_count; i++)
             thread_matches[i].v.reserve(100000);
 
         Column_t& sec_col = second.columns[second_col];
-        #pragma omp parallel for num_threads(thread_count) schedule(dynamic, 1100)
+
+		int page_size = (sec_col.is_idx) ? 1984 : 1024;
+        #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
         for (size_t idx = 0; idx < second.num_rows; idx++) {
             const value_t& val = sec_col.get_val(idx, plan);
             if (val.is_none())
@@ -73,11 +134,11 @@ struct JoinAlgorithm {
                         continue;
 					
                     if (build_left) {
-                        left_idx  = cur->record - 1;
+                        left_idx  = cur->record;
                         right_idx = idx;
                     } else {
                         left_idx  = idx;
-                        right_idx = cur->record - 1;
+                        right_idx = cur->record;
                     }
 
                     thread_matches[tid].v.push_back({left_idx, right_idx});
@@ -113,22 +174,45 @@ struct JoinAlgorithm {
                 }
             }
         } else {
-            builder->total_rows = total_rows;
-            
+            results.num_rows = total_rows;
+
             #pragma omp parallel for num_threads(thread_count) schedule(static)
             for (size_t col = 0; col < size; col++) {
+                auto& ins = (*inserters)[col];
                 size_t col_idx = std::get<0>(output_attrs[col]);
-                for (auto& vec : thread_matches) {
-                    for (auto& m : vec.v) {
-                        if (col_idx < left_num_columns)
-                            builder->append(col, left.get_val(m.left_index, col_idx));
-                        else
-                            builder->append(col, right.get_val(m.right_index, col_idx - left_num_columns));
+                auto type = std::get<1>(output_attrs[col]);
+
+                if (type == DataType::INT32) {
+                    for (auto& vec : thread_matches) {
+                       for (auto& m : vec.v) {
+                            value_t val = (col_idx < left_num_columns) ? 
+                                          left.get_val(m.left_index, col_idx) : 
+                                          right.get_val(m.right_index, col_idx - left_num_columns);
+                            
+                            if (val.is_none()) 
+                                ins.int_ins->insert_null();
+                            else 
+                                ins.int_ins->insert(val.get_int32());
+                        }
                     }
+                    ins.int_ins->finalize();
+                } else {
+                    for (auto& vec : thread_matches) {
+                       for (auto& m : vec.v) {
+                            value_t val = (col_idx < left_num_columns) ? 
+                                          left.get_val(m.left_index, col_idx) : 
+                                          right.get_val(m.right_index, col_idx - left_num_columns);
+                            
+                            if (val.is_none()) 
+                                ins.str_ins->insert_null();
+                            else {
+                                decode_and_insert_string(val, plan, ins);
+                            }
+                        }
+                    }
+                    ins.str_ins->finalize();
                 }
             }   
-            
-            results = builder->finalize();
         }
     }
 };
@@ -154,12 +238,25 @@ ResultType execute_hash_join(const Plan&             plan,
             .plan                                = plan,
             .left_col                            = join.left_attr,
             .right_col                           = join.right_attr,
-            .output_attrs                        = output_attrs};
-        join_alg.builder = nullptr;
+            .output_attrs                        = output_attrs,
+            .inserters                           = nullptr};
         join_alg.run();
         return results;
     } else {
-        ColumnarTable results;
+        ColumnarTable results;  
+        results.columns.reserve(output_attrs.size());
+        
+        std::vector<InserterWrapper> inserters;
+        for (size_t i = 0; i < output_attrs.size(); i++) {
+            auto type = std::get<1>(output_attrs[i]);
+            results.columns.emplace_back(type);
+            if (type == DataType::INT32) {
+                inserters.push_back({.int_ins = new ColumnInserter<int32_t>(results.columns[i])});
+            } else {
+                inserters.push_back({.str_ins = new ColumnInserter<std::string>(results.columns[i])});
+            }
+        }
+
         JoinAlgorithm<ColumnarTable> join_alg{.build_left      = build_left,
             .left                                = left,
             .right                               = right,
@@ -167,10 +264,16 @@ ResultType execute_hash_join(const Plan&             plan,
             .plan                                = plan,
             .left_col                            = join.left_attr,
             .right_col                           = join.right_attr,
-            .output_attrs                        = output_attrs};
-        ColumnBuilder builder(output_attrs, plan);
-        join_alg.builder = &builder;
+            .output_attrs                        = output_attrs,
+            .inserters                           = &inserters};
+
         join_alg.run();
+
+        for (auto& inserter: inserters) {
+            delete inserter.int_ins;
+            delete inserter.str_ins;
+        }
+
         return results;
     }
 }
@@ -282,7 +385,7 @@ ResultType execute_impl(const Plan& plan, size_t node_idx) {
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
-    thread_count=std::thread::hardware_concurrency();
+    thread_count=8;
     auto ret = execute_impl<ColumnarTable>(plan, plan.root);
     UnchainedHashTable::free_tags();
     return ret; 
