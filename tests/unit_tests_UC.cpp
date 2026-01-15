@@ -5,6 +5,7 @@
 #include "columnBuilder.h"
 #include <nmmintrin.h>
 
+int thread_count = 2;
 
 uint64_t hash_func(uint32_t key) {
     return static_cast<uint64_t>(key) * 11400714819323198485ull;
@@ -20,10 +21,10 @@ TEST_CASE("Construct", "[Construct]") {
         MyColumnarTable col_table(plan, 0);
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
       
         REQUIRE(hash_table.adj_size == 0);
-        REQUIRE(hash_table.dir_size == 4); // minimum dir-size should be 4
+        REQUIRE(hash_table.dir_size == 2); // minimum dir-size should be 2
 
         UnchainedHashTable::free_tags();
 
@@ -39,10 +40,10 @@ TEST_CASE("Construct", "[Construct]") {
         col_table.set_val(0, 0, val);
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
       
         REQUIRE(hash_table.adj_size == 1);
-        REQUIRE(hash_table.dir_size == 4);
+        REQUIRE(hash_table.dir_size == 2);
 
         UnchainedHashTable::free_tags();
 
@@ -60,7 +61,7 @@ TEST_CASE("Construct", "[Construct]") {
         }
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
       
         REQUIRE(hash_table.adj_size == 3);
         REQUIRE(hash_table.dir_size == 4);
@@ -85,10 +86,10 @@ TEST_CASE("Construct", "[Construct]") {
         
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 1);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 1, thread_count);
       
         REQUIRE(hash_table.adj_size == 4);
-        REQUIRE(hash_table.dir_size == 4);
+        REQUIRE(hash_table.dir_size == 8);
 
         UnchainedHashTable::free_tags();  
 
@@ -108,7 +109,7 @@ TEST_CASE("Construct", "[Construct]") {
         }      
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
 
         // Checking if the bloom filters are correct
         for (int i = 0; i < 3; i++) {
@@ -136,10 +137,10 @@ TEST_CASE("Construct", "[Construct]") {
         }
 
         UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
       
         REQUIRE(hash_table.adj_size == 100000);
-        REQUIRE(hash_table.dir_size == 131072);
+        REQUIRE(hash_table.dir_size == 262144);
 
         UnchainedHashTable::free_tags(); 
     }
@@ -158,7 +159,7 @@ TEST_CASE("Lookup", "[Lookup]") {
     }
 
     UnchainedHashTable::init_tags();
-    UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0);
+    UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
     
     SECTION("Lookup on existing element") {
 
