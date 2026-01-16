@@ -209,7 +209,7 @@ average time: 21151 ms
 </p>
 
 
-Τέλος, τα παρακάτω δύο διαγράμματα παρουσιάζουν τους χρόνους εκτέλεσης και την επιτάχυνση που λάβαμε για διαφορετικό πλήθος νημάτων δείχνοντας ότι με την παραλληλία βελτιώσαμε τον χρόνο 
+'Επειτα, τα παρακάτω δύο διαγράμματα παρουσιάζουν τους χρόνους εκτέλεσης και την επιτάχυνση που λάβαμε για διαφορετικό πλήθος νημάτων δείχνοντας ότι με την παραλληλία βελτιώσαμε τον χρόνο 
 εκτέλεσης του προγράμματος κατά 2.6 φορές.
 <p align="center">
   <img src="images/thread_times.png" width="600">
@@ -221,6 +221,14 @@ average time: 21151 ms
   <img src="images/thread_speedup.png" width="600">
   <br>
   <i>Figure 4: Overall speedup analysis achieving a 2.6x performance increase through parallelization </i>
+</p>
+
+Τέλος, παρουσιάζουμε τις πιο hardware-specific μετρήσεις μας δείχνοντας την μείωση του peak physical memory usage, την μείωση των major page faults καθώς και την αύξηση 
+του cpu utilization της βελτιστοποιημένης εκδοχής μας από το Baseline. 
+<p align="center">
+  <img src="images/hardware_info.png" width="600">
+  <br>
+  <i>Figure 5: System Metrics Comparison: Memory, I/O, and CPU Scaling </i>
 </p>
 
 
