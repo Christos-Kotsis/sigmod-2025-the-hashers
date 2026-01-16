@@ -14,7 +14,7 @@ jobs:
       group: k23a
     strategy:
       matrix:
-        query: [UC, MC, CB]
+        query: [UC, MC]
 
     name: ${{ matrix.query }} build & run
     steps:

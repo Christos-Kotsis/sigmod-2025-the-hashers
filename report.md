@@ -188,22 +188,43 @@ average time: 21151 ms
 Για να το κάνουμε αύτο δώσαμε ως chunk-size το μέγεθος της σελίδας (είτε 1024 για την IR, είτε 1984 για index στήλες). Επομένως, αν κάποιο thread 
 πάρει μία σελίδα που είναι σχεδον άδεια, η δουλειά του θα τελειώσει γρήγορα και θα επεξεργαστεί την επόμενη σελίδα όσο κάποιο άλλο thread αναλαμβάνει μία σχεδόν γεμάτη σελίδα και άρα δεν έχει προλάβει να τελειώσει.
 
-# Plots
-## Το διάγραμμα αποτυπώνει τη σταδιακή μείωση του χρόνου εκτέλεσης μετά από κάθε επιμέρους βελτιστοποίηση.
-<p align="center"> <img src="plots/progress.png" width="500"> </p>
-
-## Ο πίνακας συνοψίζει την αποτελεσματικότητα του Bloom Filter, παρουσιάζοντας το ποσοστό εξοικονόμησης εργασίας μέσω των True Negatives. 
-<p align="center"> <img src="plots/BF_table.png" width="1000"> </p>
-
-## Το διάγραμμα παρουσιάζει τον συνολικό χρόνο εκτέλεσης με βάση το πλήθος των threads.
-<p align="center"> <img src="plots/thread_times.png" width="500"> </p>
-
-## Το διάγραμμα απεικονίζει τη σχέση μεταξύ του αριθμού νημάτων και της απόδοσης του συστήματος.
-<p align="center"> <img src="plots/thread_speedup.png" width="500"> </p>
-
 # Results
 
-Με τις παραπάνω βελτιώσεις πετύχαμε 96% speedup από την αρχική Baseline εκδοχή. Οι χρόνοι μας με 8 threads είναι οι εξής:
+Τέλος, με όλες τις παραπάνω βελτιώσεις καταφέραμε νε πετύχουμε 96% speedup από την Baseline εκδοχή. Παρακάτω είναι οι μετρήσεις και τα αποτελέσματα των πειραμάτων μας.
+
+Αρχικά, στο παρακάτω διάγραμμα αποτυπώνουμε την μείωση του χρόνου εκτέλεσης μετά από κάθε επιμέρους στάδιο βελτίωσης του προγράμματος μας. 
+<p align="center">
+  <img src="images/progress.png" width="600">
+  <br>
+  <i>Figure 1: Performance Evolution Across Optimization Stages</i>
+</p>
+
+
+Στην συνέχεια, παρουσιάζουμε τα οφέλη της χρήσης των bloom filters και το ποσοστό εξοικονόμησης εργασίας μέσω αυτών, δείχνωντας τα αποτελέσματα για το querie με τα περισσότερα, 
+τα λιγότερα και το μέσο πλήθος από lookups, καθώς και το συνολικό άθροισμα και ποσοστό εργασίας που καταφέραμε να αποφύγουμε.
+<p align="center">
+  <img src="images/BF_table.png" width="600">
+  <br>
+  <i>Figure 2: Analysis of workload reduction and efficiency gains through Bloom Filter usage</i>
+</p>
+
+
+Τέλος, τα παρακάτω δύο διαγράμματα παρουσιάζουν τους χρόνους εκτέλεσης και την επιτάχυνση που λάβαμε για διαφορετικό πλήθος νημάτων δείχνοντας ότι με την παραλληλία βελτιώσαμε τον χρόνο 
+εκτέλεσης του προγράμματος κατά 2.6 φορές.
+<p align="center">
+  <img src="images/thread_times.png" width="600">
+  <br>
+  <i>Figure 3: Runtime Scaling under Multi-threaded Execution</i>
+</p>
+
+<p align="center">
+  <img src="images/thread_speedup.png" width="600">
+  <br>
+  <i>Figure 4: Overall speedup analysis achieving a 2.6x performance increase through parallelization </i>
+</p>
+
+
+Παρακάτω, ακολουθούν οι μετρήσεις του χρόνου εκτέλεσης της τελευταίας εκδοχής του προγράμματος μας.
 
 ```
 Final Results 
