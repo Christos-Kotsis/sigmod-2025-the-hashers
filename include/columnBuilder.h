@@ -35,15 +35,6 @@ struct Column_t {
                 delete p;
     }
 
-    // void set_val_idx(size_t idx, int32_t val) {
-    //     if (pages.size() * values_per_page <= idx)
-    //         pages.push_back(new MyPage);        
-    //     size_t page_id = idx >> 10;
-    //     size_t offset  = idx & (values_per_page - 1);
-    //     auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
-    //     base[offset] = value_t(val);
-    // }
-
     void set_val(size_t idx, value_t val) {
         if (pages.size() * values_per_page <= idx)
             pages.push_back(new MyPage);        
