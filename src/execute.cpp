@@ -118,30 +118,48 @@ struct JoinAlgorithm {
         Column_t& sec_col = second.columns[second_col];
 
 		int page_size = (sec_col.is_idx) ? 1984 : 1024;
-        #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
-        for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = sec_col.get_val(idx, plan);
-            if (val.is_none())
-                continue;
 
-            size_t left_idx, right_idx;
-            UnchainedHashTable::Tuple *start, *end, *cur;
-            int tid = omp_get_thread_num();
-            const int32_t key = val.get_int32();
-            if (hash_table.lookup(key, &start, &end)) {
-                for (cur = start; cur != end; cur++) {
-                    if (cur->key != key) 
-                        continue;
-					
-                    if (build_left) {
-                        left_idx  = cur->record;
-                        right_idx = idx;
-                    } else {
-                        left_idx  = idx;
-                        right_idx = cur->record;
+        if (sec_col.is_idx) {
+            #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
+            for (size_t idx = 0; idx < second.num_rows; idx++) {
+                int32_t key = sec_col.get_val_idx(idx, plan);
+
+                UnchainedHashTable::Tuple *start, *end, *cur;
+                int tid = omp_get_thread_num();
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key) 
+                            continue;
+                        
+                        if (build_left) {
+                            thread_matches[tid].v.push_back({cur->record, idx});
+                        } else {
+                            thread_matches[tid].v.push_back({idx, cur->record});
+                        }
                     }
+                }
+            }
+        } else {
+            #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
+            for (size_t idx = 0; idx < second.num_rows; idx++) {
+                const value_t& val = sec_col.get_val(idx, plan);
+                if (val.is_none())
+                    continue;
 
-                    thread_matches[tid].v.push_back({left_idx, right_idx});
+                UnchainedHashTable::Tuple *start, *end, *cur;
+                int tid = omp_get_thread_num();
+                const int32_t key = val.get_int32();
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key) 
+                            continue;
+                        
+                        if (build_left) {
+                            thread_matches[tid].v.push_back({cur->record, idx});
+                        } else {
+                            thread_matches[tid].v.push_back({idx, cur->record});
+                        }
+                    }
                 }
             }
         }
@@ -154,7 +172,6 @@ struct JoinAlgorithm {
         size_t size = output_attrs.size();
 
         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { 
-
             results.num_rows = total_rows;
             for (int i = 0; i < size; i++)
           		results.columns[i].reserve_pages(total_rows);
