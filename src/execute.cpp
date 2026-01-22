@@ -25,7 +25,7 @@ struct alignas(64) ThreadMatch {
     std::vector<match> v;
 };
 
-struct InserterWrapper {
+struct alignas(64) InserterWrapper {
     ColumnInserter<int32_t>* int_ins = nullptr;
     ColumnInserter<std::string>* str_ins = nullptr;
 };
@@ -142,13 +142,13 @@ struct JoinAlgorithm {
         } else {
             #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
             for (size_t idx = 0; idx < second.num_rows; idx++) {
-                const value_t& val = sec_col.get_val(idx, plan);
+                const value_t& val = sec_col.get_val_colt(idx);
                 if (val.is_none())
                     continue;
 
                 UnchainedHashTable::Tuple *start, *end, *cur;
                 int tid = omp_get_thread_num();
-                const int32_t key = val.get_int32();
+                int32_t key = val.get_int32();
                 if (hash_table.lookup(key, &start, &end)) {
                     for (cur = start; cur != end; cur++) {
                         if (cur->key != key) 

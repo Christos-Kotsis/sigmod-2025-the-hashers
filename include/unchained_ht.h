@@ -177,7 +177,7 @@ struct UnchainedHashTableHT {
             } else {
                 #pragma omp for schedule(static) 
                 for (int i = 0; i < num_tuples; i++) {
-                    value_t val_key = table.get_val(i, join_column);
+                    value_t val_key = table.get_val_colt(i, join_column);
                     if (val_key.is_none())
                         continue;
                     
