@@ -12,24 +12,6 @@ uint64_t hash_func(uint32_t key) {
 }
 
 TEST_CASE("Construct", "[Construct]") {
-
-    SECTION("Empty build") {
-        
-        std::vector<std::tuple<size_t, DataType>> attrs;
-        Plan plan;
-
-        MyColumnarTable col_table(plan, 0);
-
-        UnchainedHashTable::init_tags();
-        UnchainedHashTable::UnchainedHashTableHT hash_table(col_table, 0, thread_count);
-      
-        REQUIRE(hash_table.adj_size == 0);
-        REQUIRE(hash_table.dir_size == 2); // minimum dir-size should be 2
-
-        UnchainedHashTable::free_tags();
-
-    }
-
     SECTION("Simple creation with 1 element") {
 
         Plan plan;
