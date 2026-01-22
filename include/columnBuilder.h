@@ -38,16 +38,16 @@ struct Column_t {
     void set_val(size_t idx, value_t val) {
         if (pages.size() * values_per_page <= idx)
             pages.push_back(new MyPage);        
-        size_t page_id = idx / values_per_page;
-        size_t offset  = idx % values_per_page;
+        size_t page_id = idx >> 10;
+        size_t offset  = idx & (values_per_page - 1);
         auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
         base[offset] = val;
     }
 
     value_t get_val(size_t idx, const Plan& plan) {
         if (!is_idx) {
-            size_t page_id = idx / values_per_page;
-            size_t offset  = idx % values_per_page;
+            size_t page_id = idx >> 10;
+            size_t offset  = idx & (values_per_page - 1);
             auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
             return base[offset];
         } else {
@@ -60,6 +60,22 @@ struct Column_t {
         }
     }
 
+    uint32_t get_val_idx(size_t idx, const Plan& plan) {
+        size_t page_idx = idx / 1984;
+        size_t page_offset = idx % 1984;
+        Page* p = plan.inputs[idx_table_id].columns[idx_column_id].pages[page_idx];
+        uint32_t* data = reinterpret_cast<uint32_t*>(p->data + 4);
+        uint32_t val = data[page_offset];
+        return val;
+    }
+
+    value_t get_val_colt(size_t idx) {
+        size_t page_id = idx >> 10;
+        size_t offset  = idx & (values_per_page - 1);
+        auto* base = reinterpret_cast<value_t*>(pages[page_id]->data);
+        return base[offset];
+    }
+
     void set_idx(size_t idx_table_id, size_t idx_column_id) {
         this->idx_table_id = idx_table_id;
         this->idx_column_id = idx_column_id;
@@ -67,7 +83,7 @@ struct Column_t {
     }    
 
     void reserve_pages(size_t num_rows) {
-        size_t pages_to_reserve = num_rows / values_per_page + (num_rows % values_per_page != 0);
+        size_t pages_to_reserve = ((num_rows >> 10) + ((num_rows & (values_per_page-1)) != 0));
         for (int i = 0; i < pages_to_reserve; i++)
             pages.push_back(new MyPage);
     }
@@ -99,6 +115,14 @@ struct MyColumnarTable {
 
     value_t get_val(size_t idx, size_t column) {
         return columns[column].get_val(idx, plan);
+    }
+
+    uint32_t get_val_idx(size_t idx, size_t column) {
+        return columns[column].get_val_idx(idx, plan);
+    }
+
+    value_t get_val_colt(size_t idx, size_t column) {
+        return columns[column].get_val_colt(idx);
     }
 
     void set_idx(size_t column, size_t idx_table_id, size_t idx_column_id) {

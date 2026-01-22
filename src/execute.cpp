@@ -25,8 +25,8 @@ struct alignas(64) ThreadMatch {
     std::vector<match> v;
 };
 
-struct InserterWrapper {
-    ColumnInserter<int32_t>* int_ins = nullptr;
+struct alignas(64) InserterWrapper {
+    ColumnInserter<uint32_t>* int_ins = nullptr;
     ColumnInserter<std::string>* str_ins = nullptr;
 };
 
@@ -118,30 +118,48 @@ struct JoinAlgorithm {
         Column_t& sec_col = second.columns[second_col];
 
 		int page_size = (sec_col.is_idx) ? 1984 : 1024;
-        #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
-        for (size_t idx = 0; idx < second.num_rows; idx++) {
-            const value_t& val = sec_col.get_val(idx, plan);
-            if (val.is_none())
-                continue;
 
-            size_t left_idx, right_idx;
-            UnchainedHashTable::Tuple *start, *end, *cur;
-            int tid = omp_get_thread_num();
-            const int32_t key = val.get_int32();
-            if (hash_table.lookup(key, &start, &end)) {
-                for (cur = start; cur != end; cur++) {
-                    if (cur->key != key) 
-                        continue;
-					
-                    if (build_left) {
-                        left_idx  = cur->record;
-                        right_idx = idx;
-                    } else {
-                        left_idx  = idx;
-                        right_idx = cur->record;
+        if (sec_col.is_idx) {
+            #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
+            for (size_t idx = 0; idx < second.num_rows; idx++) {
+                uint32_t key = sec_col.get_val_idx(idx, plan);
+
+                UnchainedHashTable::Tuple *start, *end, *cur;
+                int tid = omp_get_thread_num();
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key) 
+                            continue;
+                        
+                        if (build_left) {
+                            thread_matches[tid].v.push_back({cur->record, idx});
+                        } else {
+                            thread_matches[tid].v.push_back({idx, cur->record});
+                        }
                     }
+                }
+            }
+        } else {
+            #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
+            for (size_t idx = 0; idx < second.num_rows; idx++) {
+                const value_t& val = sec_col.get_val_colt(idx);
+                if (val.is_none())
+                    continue;
 
-                    thread_matches[tid].v.push_back({left_idx, right_idx});
+                UnchainedHashTable::Tuple *start, *end, *cur;
+                int tid = omp_get_thread_num();
+                uint32_t key = val.get_int32();
+                if (hash_table.lookup(key, &start, &end)) {
+                    for (cur = start; cur != end; cur++) {
+                        if (cur->key != key) 
+                            continue;
+                        
+                        if (build_left) {
+                            thread_matches[tid].v.push_back({cur->record, idx});
+                        } else {
+                            thread_matches[tid].v.push_back({idx, cur->record});
+                        }
+                    }
                 }
             }
         }
@@ -154,7 +172,6 @@ struct JoinAlgorithm {
         size_t size = output_attrs.size();
 
         if constexpr (std::is_same_v<ResultType, MyColumnarTable>) { 
-
             results.num_rows = total_rows;
             for (int i = 0; i < size; i++)
           		results.columns[i].reserve_pages(total_rows);
@@ -251,7 +268,7 @@ ResultType execute_hash_join(const Plan&             plan,
             auto type = std::get<1>(output_attrs[i]);
             results.columns.emplace_back(type);
             if (type == DataType::INT32) {
-                inserters.push_back({.int_ins = new ColumnInserter<int32_t>(results.columns[i])});
+                inserters.push_back({.int_ins = new ColumnInserter<uint32_t>(results.columns[i])});
             } else {
                 inserters.push_back({.str_ins = new ColumnInserter<std::string>(results.columns[i])});
             }
@@ -323,7 +340,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
             switch (column.type) {
             case DataType::INT32: {
                 auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
-                auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
+                auto* data_begin = reinterpret_cast<uint32_t*>(page + 4); 
                 auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
                 uint16_t data_idx = 0;
             
