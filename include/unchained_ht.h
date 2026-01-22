@@ -158,7 +158,7 @@ struct UnchainedHashTableHT {
             if (table.columns[join_column].is_idx) {
                 #pragma omp for schedule(static) 
                 for (int i = 0; i < num_tuples; i++) {
-                    int32_t key = table.get_val_idx(i, join_column);
+                    uint32_t key = table.get_val_idx(i, join_column);
                     uint64_t part = (log_num_partitions > 0) ? (hash_func(key) >> (64 - log_num_partitions)) : 0;
                     if (level3[part].free_space() < sizeof(Tuple)) {
                         if (level2.free_space() < sizeof(chunk) + SMALL_CHUNK_SIZE) {
@@ -181,7 +181,7 @@ struct UnchainedHashTableHT {
                     if (val_key.is_none())
                         continue;
                     
-                    int32_t key = val_key.get_int32();
+                    uint32_t key = val_key.get_int32();
 
                     uint64_t part = (log_num_partitions > 0) ? (hash_func(key) >> (64 - log_num_partitions)) : 0;
                     if (level3[part].free_space() < sizeof(Tuple)) {
@@ -247,7 +247,7 @@ struct UnchainedHashTableHT {
                     my_offset += sizeof(Tuple);
                     Tuple p = mem[i++];
                     
-                    int32_t key = p.key;
+                    uint32_t key = p.key;
                     uint64_t hash = hash_func(key);
                     uint64_t slot = hash >> shift;
                     directory_array[slot] += (sizeof(Tuple) << 16); 
@@ -278,7 +278,7 @@ struct UnchainedHashTableHT {
                 while (my_offset != current->offset) {
                     my_offset += sizeof(Tuple);
                     Tuple p = mem[i++];
-                    int32_t key = p.key;
+                    uint32_t key = p.key;
                     uint64_t hash = hash_func(key);
                     uint64_t slot = hash >> shift;
                     Tuple* target = (Tuple*)(directory_array[slot] >> 16);

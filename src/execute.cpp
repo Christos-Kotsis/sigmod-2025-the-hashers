@@ -26,7 +26,7 @@ struct alignas(64) ThreadMatch {
 };
 
 struct alignas(64) InserterWrapper {
-    ColumnInserter<int32_t>* int_ins = nullptr;
+    ColumnInserter<uint32_t>* int_ins = nullptr;
     ColumnInserter<std::string>* str_ins = nullptr;
 };
 
@@ -122,7 +122,7 @@ struct JoinAlgorithm {
         if (sec_col.is_idx) {
             #pragma omp parallel for num_threads(thread_count) schedule(dynamic, page_size)
             for (size_t idx = 0; idx < second.num_rows; idx++) {
-                int32_t key = sec_col.get_val_idx(idx, plan);
+                uint32_t key = sec_col.get_val_idx(idx, plan);
 
                 UnchainedHashTable::Tuple *start, *end, *cur;
                 int tid = omp_get_thread_num();
@@ -148,7 +148,7 @@ struct JoinAlgorithm {
 
                 UnchainedHashTable::Tuple *start, *end, *cur;
                 int tid = omp_get_thread_num();
-                int32_t key = val.get_int32();
+                uint32_t key = val.get_int32();
                 if (hash_table.lookup(key, &start, &end)) {
                     for (cur = start; cur != end; cur++) {
                         if (cur->key != key) 
@@ -268,7 +268,7 @@ ResultType execute_hash_join(const Plan&             plan,
             auto type = std::get<1>(output_attrs[i]);
             results.columns.emplace_back(type);
             if (type == DataType::INT32) {
-                inserters.push_back({.int_ins = new ColumnInserter<int32_t>(results.columns[i])});
+                inserters.push_back({.int_ins = new ColumnInserter<uint32_t>(results.columns[i])});
             } else {
                 inserters.push_back({.str_ins = new ColumnInserter<std::string>(results.columns[i])});
             }
@@ -340,7 +340,7 @@ MyColumnarTable execute_scan(const Plan&             plan,
             switch (column.type) {
             case DataType::INT32: {
                 auto  num_rows   = *reinterpret_cast<uint16_t*>(page); 
-                auto* data_begin = reinterpret_cast<int32_t*>(page + 4); 
+                auto* data_begin = reinterpret_cast<uint32_t*>(page + 4); 
                 auto* bitmap = reinterpret_cast<uint8_t*>(page + PAGE_SIZE - (num_rows + 7) / 8); 
                 uint16_t data_idx = 0;
             

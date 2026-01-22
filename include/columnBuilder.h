@@ -60,7 +60,7 @@ struct Column_t {
         }
     }
 
-    int32_t get_val_idx(size_t idx, const Plan& plan) {
+    uint32_t get_val_idx(size_t idx, const Plan& plan) {
         size_t page_idx = idx / 1984;
         size_t page_offset = idx % 1984;
         Page* p = plan.inputs[idx_table_id].columns[idx_column_id].pages[page_idx];
@@ -117,7 +117,7 @@ struct MyColumnarTable {
         return columns[column].get_val(idx, plan);
     }
 
-    int32_t get_val_idx(size_t idx, size_t column) {
+    uint32_t get_val_idx(size_t idx, size_t column) {
         return columns[column].get_val_idx(idx, plan);
     }
 
