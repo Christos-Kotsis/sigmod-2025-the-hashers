@@ -1,4 +1,4 @@
-name: Build & Run
+name: Build, Run & Leaderboard
 
 on:
   push:
@@ -23,3 +23,24 @@ jobs:
       # Run step
       - name: Build & Run queries version ${{ matrix.query }}
         run: ./scripts/run_tests.sh ${{ matrix.query }}
+
+  leaderboard:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    name: leaderboard
+    runs-on:
+      group: benchmark
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
+
+      - name: Build project
+        run: |
+          cmake --build build -- -j$(nproc) leaderboard
+          
+      - name: Run for leaderboard
+        run: |
+          leaderboard.sh

@@ -120,6 +120,11 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_executable(${TARGET_NAME} ${SIGMODPC_SRC} tests/read_sql.cpp)
     target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser OpenMP::OpenMP_CXX)
     target_include_directories(${TARGET_NAME} PRIVATE include)
+
+    set(TARGET_NAME leaderboard)
+    add_executable(${TARGET_NAME} ${SIGMODPC_SRC} tests/read_sql.cpp)
+    target_link_libraries(${TARGET_NAME} PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser OpenMP::OpenMP_CXX)
+    target_include_directories(${TARGET_NAME} PRIVATE include)
 endif()
 
 target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
