@@ -47,38 +47,26 @@ public:
     }
 
     uint32_t get_int32() const {
-        if (!is_int32()) 
-            throw std::runtime_error("Not an INT32 value");
         return uint32_t(data & 0xffffffffull);
     }
 
     uint64_t get_varchar() const {
-        if (!is_varchar()) 
-            throw std::runtime_error("Not a VARCHAR value");
         return data & PAYLOAD_MASK;
     }
 
     uint16_t get_table_id() const {
-        if (!is_varchar())
-            throw std::runtime_error("Not a VARCHAR value");
         return uint16_t((data >> 46) & 0xFFFF);
     }
 
     uint16_t get_column_id() const {
-        if (!is_varchar())
-            throw std::runtime_error("Not a VARCHAR value");
         return uint16_t((data >> 30) & 0xFFFF);
     }
 
     uint16_t get_page_id() const {
-        if (!is_varchar())
-            throw std::runtime_error("Not a VARCHAR value");
         return uint16_t((data >> 14) & 0xFFFF);
     }
 
     uint16_t get_offset() const {
-        if (!is_varchar())
-            throw std::runtime_error("Not a VARCHAR value");
         return uint16_t(data & OFFSET_MASK);
     }
 

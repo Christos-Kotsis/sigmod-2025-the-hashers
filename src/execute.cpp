@@ -402,7 +402,7 @@ ResultType execute_impl(const Plan& plan, size_t node_idx) {
 
 ColumnarTable execute(const Plan& plan, [[maybe_unused]] void* context) {
     UnchainedHashTable::init_tags();
-    thread_count=16;
+    thread_count=8;
     auto ret = execute_impl<ColumnarTable>(plan, plan.root);
     UnchainedHashTable::free_tags();
     return ret; 
