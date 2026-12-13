@@ -112,7 +112,7 @@ find_package(OpenMP REQUIRED)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_executable(build_cache ${SIGMODPC_SRC} tests/read_sql.cpp)
-    target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
+    target_link_libraries(build_cache PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb OpenMP::OpenMP_CXX)
     target_compile_definitions(build_cache PRIVATE TEAMOPT_USE_DUCKDB TEAMOPT_BUILD_CACHE)
     target_include_directories(build_cache PRIVATE include)
 
@@ -127,7 +127,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_include_directories(${TARGET_NAME} PRIVATE include)
 endif()
 
-target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb)
+target_link_libraries(run PRIVATE re2 fmt range-v3 nlohmann_json::nlohmann_json sqlparser duckdb OpenMP::OpenMP_CXX)
 target_compile_definitions(run PRIVATE TEAMOPT_USE_DUCKDB)
 target_link_libraries(build_database PRIVATE fmt duckdb)
 target_link_libraries(unit_tests PRIVATE re2 range-v3 fmt Catch2::Catch2WithMain OpenMP::OpenMP_CXX)

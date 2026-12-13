@@ -1,181 +1,102 @@
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/gjaw_qSU)
-# SIGMOD Contest 2025
+# SIGMOD 2025 Programming Contest: Join Pipeline
 
-## Task
+A C++ implementation of the SIGMOD 2025 Programming Contest task. The input is a query plan of hash joins over pre-filtered tables of the IMDB dataset (queries from the Join Order Benchmark), and the program has to compute the query result as fast as possible. The plan format, the data format and the test harness are provided by the contest. Our code replaces the provided `execute()` function.
 
-Given the joining pipeline and the pre-filtered input data, your task is to implement an efficient joining algorithm to accelerate the execution time of the joining pipeline. Specifically, you need to implement the following function in `src/execute.cpp`:
+On a laptop with a Ryzen 7 5700U (8 cores, 16 GB RAM), running all queries in `plans.json` went from 220.5 s with the provided implementation to 4.9 s (a 45× speedup), and peak memory dropped from about 8.2 GB to 4.2 GB.
 
-```C++
-ColumnarTable execute(const Plan& plan, void* context);
-```
+## Optimizations
 
-Optionally, you can implement these two functions as well to prepare any global context (e.g., thread pool) to accelerate the execution.
+We used `perf` to find where the time was going and changed one thing at a time. The table shows the total time for `plans.json` after each step (average of 7 runs, excluding the fastest and the slowest).
 
-```C++
-void* build_context();
-void destroy_context(void*);
-```
+| Step                                 | Time    |
+|--------------------------------------|---------|
+| Provided implementation              | 220.5 s |
+| Late materialization of strings      | 143.8 s |
+| Column-oriented intermediate results | 66.2 s  |
+| Unchained hash table                 | 34.4 s  |
+| No copy for non-null INT32 columns   | 21.2 s  |
+| Multi-threading (8 threads, OpenMP)  | 4.9 s   |
 
-### Input format
+### Late materialization
 
-The input plan in the above function is defined as the following struct.
+The provided code copied every value, strings included, into each intermediate result. In this workload all join keys are `INT32`, so strings are only needed in the final output. Intermediate results store a 64-bit `value_t` that holds either the integer or a reference to the string in its input page, and strings are copied only when the final result is built.
 
-```C++
-struct ScanNode {
-    size_t base_table_id;
-};
+### Column-oriented intermediate results
 
-struct JoinNode {
-    bool   build_left;
-    size_t left;
-    size_t right;
-    size_t left_attr;
-    size_t right_attr;
-};
+Intermediate results were stored row by row, but scans and joins read them one column at a time. We changed them to a column layout, so that each cache line holds consecutive values of the same column.
 
-struct PlanNode {
-    std::variant<ScanNode, JoinNode>          data;
-    std::vector<std::tuple<size_t, DataType>> output_attrs;
-};
+### Unchained hash table
 
-struct Plan {
-    std::vector<PlanNode>      nodes;
-    std::vector<ColumnarTable> inputs;
-    size_t root;
-}
-```
+Probes are far more frequent than inserts, so we implemented the hash table from [Birler et al., DaMoN 2024](https://dl.acm.org/doi/10.1145/3662010.3663442). Tuples that hash to the same directory slot are stored next to each other in one array, and each directory entry carries a small Bloom filter. On average, the filter rejected about 96% of lookups for keys that were not in the table, so most of them never touch the tuple array.
 
-**Scan**:
-- The `base_table_id` member refers to which input table in the `inputs` member of a plan is used by the Scan node.
-- Each item in the `output_attrs` indicates which column in the base table should be output and what type it is.
+Before the unchained hash table, we also tried Robin Hood, Hopscotch and Cuckoo hashing in place of `std::unordered_map`. The best of them (Hopscotch) was only about 7% faster. They are still in `include/` with their unit tests.
 
-**Join**:
-- The `build_left` member refers to which side the hash table should be built on, where `true` indicates building the hash table on the left child, and `false` indicates the opposite.
-- The `left` and `right` members are the indexes of the left and right child of the Join node in the `nodes` member of a plan, respectively.
-- The `left_attr` and `right_attr` members are the join condition of Join node. Supposing that there are two records, `left_record` and `right_record`, from the intermediate results of the left and right child, respectively. The members indicate that the two records should be joined when `left_record[left_attr] == right_record[right_attr]`.
-- Each item in the `output_attrs` indicates which column in the result of children should be output and what type it is. Supposing that the left child has $n_l$ columns and the right child has $n_r$ columns, the value of the index $i \in \{0, \dots, n_l + n_r - 1\}$, where the ranges $\{0, \dots, n_l - 1\}$ and $\{n_l, \dots, n_l + n_r - 1\}$ indicate the output column is from left and right child respectively.
+### No copy for non-null INT32 columns
 
-**Root**: The `root` member of a plan indicates which node is the root node of the execution plan tree.
+Scans used to copy every column into the intermediate format. For `INT32` columns without NULLs, the scan now keeps a reference to the input column, and the first join reads the values directly from the input pages.
 
-### Data format
+### Multi-threading
 
-The input and output data both follow a simple columnar data format.
+Scans, hash table builds and probes run in parallel with OpenMP. The build follows the partitioned scheme from the same paper and uses a per-thread bump allocator, so that threads do not contend on `malloc`. Probes use dynamic scheduling with one page per chunk, because the number of matches per page varies a lot. Each thread writes its output to its own pages, and the partially filled last pages are compacted at the end.
 
-```C++
-enum class DataType {
-    INT32,       // 4-byte integer
-    INT64,       // 8-byte integer
-    FP64,        // 8-byte floating point
-    VARCHAR,     // string of arbitary length
-};
+## Code
 
-constexpr size_t PAGE_SIZE = 8192;
+- `src/execute.cpp`: plan execution, scans and joins
+- `include/unchained_ht.h`: unchained hash table and its parallel build
+- `include/myTypes.h`: `value_t`
+- `include/columnBuilder.h`: column format of intermediate results
+- `include/robin_hood.h`, `include/hopschotch.h`, `include/cuckoo.h`: the hash tables we tried first
+- `tests/`: unit tests (Catch2)
 
-struct alignas(8) Page {
-    std::byte data[PAGE_SIZE];
-};
+## Build and run
 
-struct Column {
-    DataType           type;
-    std::vector<Page*> pages;
-};
+The code was compiled with Clang 18 and needs OpenMP.
 
-struct ColumnarTable {
-    size_t              num_rows;
-    std::vector<Column> columns;
-};
-```
-
-A `ColumnarTable` first stores how many rows the table has in the `num_rows` member, then stores each column seperately as a `Column`. Each `Column` has a type and stores the items of the column into several pages. Each page is of 8192 bytes. In each page:
-
-- The first 2 bytes are a `uint16_t` which is the number of rows $n_r$ in the page.
-- The following 2 bytes are a `uint16_t` which is the number of non-`NULL` values $n_v$ in the page.
-- The first $n_r$ bits in the last $\left\lfloor\frac{(n_r + 7)}{8}\right\rfloor$ bytes is a bitmap indicating whether the corresponding row has value or is `NULL`.
-
-**Fixed-length attribute**: There are $n_v$ contiguous values begins at the first aligned position. For example, in a `Page` of `INT32`, the first value is at `data + 4`. While in a `Page` of `INT64` and `FP64`, the first value is at `data + 8`.
-
-**Variable-length attribute**: There are $n_v$ contigous offsets (`uint16_t`) begins at `data + 4` in a `Page`, followed by the content of the varchars which begins at `char_begin = data + 4 + n_r * 2`. Each offset indicates the ending offset of the corresponding `VARCHAR` with respect to the `char_begin`.
-
-**Long string**: When the length of a string is longer than `PAGE_SIZE - 7`, it can not fit in a normal page. Special pages will be used to store such string. If $n_r$ `== 0xffff` or $n_r$ `== 0xfffe`, the `Page` is a special page for long string. `0xffff` means the page is the first page of a long string and `0xfffe` means the page is the following page of a long string. The following 2 bytes is a `uint16_t` indicating the number of chars in the page, beginning at `data + 4`.
-
-## Requirement
-
-- You can only modify the file `src/execute.cpp` in the project.
-- You must not use any third-party libraries. If you are using libraries for development (e.g., for logging), ensure to remove them before the final submission.
-- The joining pipeline (including order and build side) is optimized by PostgreSQL for `Hash Join` only. However, in the `execute` function, you are free to use other algorithms and change the pipeline, as long as the result is equivalent.
-- For any struct listed above, all of there members are public. You can manipulate them in free functions as desired as long as the original files are not changed and the manipulated objects can be destructed properly.
-- Your program will be evaluated on an unpublished benchmark sampled from the original JOB benchmark. You will not be able to access the test benchmark.
-
-## Quick start
-
-> [!TIP]
-> Run all the following commands in the root directory of this project.
-
-First, download the imdb dataset.
+First, download the IMDB dataset:
 
 ```bash
 ./download_imdb.sh
 ```
 
-Second, build the project.
+Build the project:
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
 cmake --build build -- -j $(nproc)
 ```
 
-Third, prepare the DuckDB database for correctness checking.
+Load the dataset into a DuckDB database, which is used to check the results:
 
 ```bash
 ./build/build_database imdb.db
 ```
 
-Now, you can run the tests:
+Run all queries in `plans.json`. Each result is checked against DuckDB:
+
 ```bash
 ./build/run plans.json
 ```
-> [!TIP]
-> If you want to use `Ninja Multi-Config` as the generator. The commands will look like:
-> 
->```bash
-> cmake -S . -B build -Wno-dev -G "Ninja Multi-Config"
-> cmake --build build --config Release -- -j $(nproc)
-> ./build/Release/build_database imdb.db
-> ./build/Release/run plans.json
-> ```
 
-# Cache
-## This section is only for UNIX users
-There are 2 new executables with this repository. They cache the join tables and
-result of each query and mmap them for faster loading times and getting rid of duckdb.
+### Faster runs with a cache (Unix only)
 
-To build the cache you need to run:
+Loading the tables through DuckDB is slow. `build_cache` stores the input tables and the expected result of each query in `cache/`, and `fast` then reads them from there instead of using DuckDB:
+
 ```bash
 ./build/build_cache plans.json
-```
-
-> [!TIP] 
-> If you are using `Linux x86_64` you can download our prebuilt cache with:
-> ```
-> wget http://share.uoa.gr/protected/all-download/sigmod25/sigmod25_cache_x86.tar.gz
-> ```
-> If you are using `macOS arm64` you can download our prebuilt cache with:
-> ```
-> wget http://share.uoa.gr/protected/all-download/sigmod25/sigmod25_cache_arm.tar.gz
-> ```
-> For all other systems you will need to build the cache on your own.
-
-After the cache is built you can run the queries using:
-```bash
 ./build/fast plans.json
 ```
 
-Also after you have built the cache you no longer need to build the `run` executable
-every time (which depends on duckdb and can be slow to compile). Just compile 
-the executable that uses the cache:
+Once the cache exists, you only need to rebuild `fast`, which compiles much faster than `run` because it does not depend on DuckDB:
+
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -Wno-dev
 cmake --build build -- -j $(nproc) fast
 ```
 
-Code is compiled with Clang 18.
+### Scripts
+
+- `scripts/run_avg_time.sh` runs `fast` 7 times and reports the average used in the table above.
+- `scripts/run_tests.sh [RH | CK | HS | UC | MC | ALL]` builds and runs the unit tests.
+
+## Authors
+
+Christos Kotsis, Kleanthis Vasileiadis, Ektoras Kapellas
